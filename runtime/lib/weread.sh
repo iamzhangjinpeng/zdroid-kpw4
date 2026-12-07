@@ -339,7 +339,7 @@ weread_after_boot() {
         pidof com.veradroid.ime >/dev/null 2>&1 && _pre_stop="$_pre_stop am force-stop com.veradroid.ime;"
         [ -n "$_pre_stop" ] && adb_sh_t 10 "$_pre_stop" >/dev/null 2>&1 || true
 
-        # 先完成 :45-:59 避让等待并发起微信读书启动，再撤掉开屏页，避免短暂露出 VeraHome 桌面
+        # 先完成 :32-:59 避让等待并发起微信读书启动，再撤掉开屏页，避免短暂露出 VeraHome 桌面
         weread_wait_tick_window
         weread_launch
         rm -f "$W/splash.on" "$X/ctl/sleep"

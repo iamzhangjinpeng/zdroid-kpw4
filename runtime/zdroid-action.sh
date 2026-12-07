@@ -93,7 +93,6 @@ run_action() {
                 send_cmd panel
             else
                 hint panel "PANEL|控制面板"
-                send_cmd status
                 : > "$X/ctl/.act.panel.$$" 2>/dev/null && mv -f "$X/ctl/.act.panel.$$" "$X/ctl/act.panel" 2>/dev/null || true
                 send_cmd panel
             fi ;;

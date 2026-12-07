@@ -116,11 +116,13 @@ if [ "${_free_mb:-0}" -lt 120 ] 2>/dev/null; then
     exit 1
 fi
 
-# 通知微信读书把内存中的 JIT profile 刷盘
-_wpid=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
-if [ -n "$_wpid" ]; then
-    kill -USR1 "$_wpid" 2>/dev/null || true
-    sleep 2
+# 通知微信读书把内存中的 JIT profile 刷盘（auto 模式前面已刷过，不重复）
+if [ "$MODE" != auto ]; then
+    _wpid=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
+    if [ -n "$_wpid" ]; then
+        kill -USR1 "$_wpid" 2>/dev/null || true
+        sleep 2
+    fi
 fi
 
 _pb=$(profile_bytes); _pb=${_pb:-0}
