@@ -286,11 +286,17 @@ kpw4_android_props() {
     _f="$R/system/build.prop"
     [ -f "$_f" ] || return 0
 
-    # KPW4 身份与 300 ppi
+    # KPW4 身份、300 ppi 与时区（同步写 build.prop 与 /data/property，首启即生效且无需开机后再 setprop）
+    _tz=${TZ_OVERRIDE:-Asia/Shanghai}
     _bp_set "$_f" ro.product.model "Kindle Paperwhite 4"
     _bp_set "$_f" ro.product.brand "Kindle"
     _bp_set "$_f" ro.product.manufacturer "Amazon"
     _bp_set "$_f" ro.sf.lcd_density "$KPW4_DPI"
+    _bp_set "$_f" persist.sys.timezone "$_tz"
+    if [ -d "$SYS/data/property" ] && [ "$(cat "$SYS/data/property/persist.sys.timezone" 2>/dev/null)" != "$_tz" ]; then
+        printf '%s' "$_tz" > "$SYS/data/property/persist.sys.timezone" 2>/dev/null \
+            && chmod 600 "$SYS/data/property/persist.sys.timezone" 2>/dev/null || true
+    fi
 
     # 512 MB + 单核 A9 ART / JIT / 堆参数
     _bp_set "$_f" ro.vd.mini 1

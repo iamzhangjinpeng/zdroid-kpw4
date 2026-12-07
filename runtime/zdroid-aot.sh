@@ -3,9 +3,10 @@
 # ZDroid KPW4 — 微信读书专用热点 AOT 编译器（speed-profile）
 # 用法：
 #   sh zdroid-aot.sh status    查看当前 OAT 编译级别与 profile 大小
-#   sh zdroid-aot.sh compile   执行 speed-profile 热点编译（快，几十秒，推荐翻阅 20+ 页后执行）
+#   sh zdroid-aot.sh compile   强制执行 speed-profile 热点编译（带 -f，适合首次升级或手动重编）
+#   sh zdroid-aot.sh smart     智能增量编译（不带 -f，交由 profman 精确方法去重，无真新增 0.2s 跳过）
 #   sh zdroid-aot.sh speed     执行完整 speed 编译（耗时数分钟但覆盖全路径，推荐插电执行）
-#   sh zdroid-aot.sh auto      看门狗充电空闲自动触发（24h 内最多执行一次，须先积累 profile）
+#   sh zdroid-aot.sh auto      看门狗充电空闲自动触发（同样走 profman 去重，零无效编译）
 ZD=${ZD:-$(cd "$(dirname "$0")/.." && pwd)}
 . "$ZD/runtime/lib/core.sh"
 zd_load_conf
@@ -43,7 +44,7 @@ case "$MODE" in
         echo "profile bytes:   $(profile_bytes)"
         exit 0 ;;
     auto)
-        # 仅当容器已开机、当前在充电、用户空闲、且距离上次成功 >= 24h 时触发
+        # 仅当容器已开机、当前在充电、用户空闲且新增 profile 达到阈值时，走 profman 无 -f 去重检查
         [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || exit 0
         alive "$W/aot.pid" && exit 0
         _cur_f=$(oat_filter)
@@ -53,15 +54,14 @@ case "$MODE" in
                 t "aot(auto): already $_cur_f, skipping to avoid downgrade"
                 exit 0 ;;
         esac
-        _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
-        _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
         _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
-        if [ "$_cur_f" = speed-profile ]; then
-            if [ $((_now - _last)) -lt 604800 ] 2>/dev/null || [ "$_cur_pb" -lt 4096 ] 2>/dev/null; then
-                : > "$W/aot.done" 2>/dev/null || true
-                t "aot(auto): already speed-profile (age=$(( (_now - _last) / 3600 ))h, new_prof=${_cur_pb}B), skipping"
-                exit 0
-            fi
+        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0); _last_pb=${_last_pb:-0}
+        [ "$_cur_pb" -lt "$_last_pb" ] 2>/dev/null && _last_pb=0
+        _min_delta=$(( ${AOT_BOOT_DELTA_KB:-4} * 1024 ))
+        [ "$_min_delta" -le 0 ] 2>/dev/null && _min_delta=4096
+        if [ "$_cur_f" = speed-profile ] && [ $((_cur_pb - _last_pb)) -lt "$_min_delta" ] 2>/dev/null; then
+            # 暂不写 aot.done，若本次充电阅读继续攒够新热点下轮仍可触发；静默跳过防刷屏
+            exit 0
         fi
         # 先等待用户空闲 60 秒（避免阅读翻页中途抢占单核 CPU）
         sleep 60
@@ -78,27 +78,33 @@ case "$MODE" in
             t "aot(auto): unplugged before start, will retry next charge"
             exit 0
         fi
-        # 先通知微信读书把内存中的 JIT 热点刷盘，再检查档案大小
+        # 先通知微信读书把内存中的 JIT 热点刷盘，再复核档案大小
         _wpid=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
         if [ -n "$_wpid" ]; then
             kill -USR1 "$_wpid" 2>/dev/null || true
             sleep 2
         fi
-        _pb=$(profile_bytes)
-        if [ "${_pb:-0}" -lt 4096 ] 2>/dev/null; then
-            t "aot(auto): profile still small (${_pb}B < 4KB), read more pages first"
+        _pb=$(profile_bytes); _pb=${_pb:-0}
+        [ "$_pb" -lt "$_last_pb" ] 2>/dev/null && _last_pb=0
+        if [ "$_pb" -lt 4096 ] 2>/dev/null || { [ "$_cur_f" = speed-profile ] && [ $((_pb - _last_pb)) -lt "$_min_delta" ] 2>/dev/null; }; then
             exit 0
         fi ;;
-    compile|speed)
+    compile|smart|speed)
         [ -f "$W/booted" ] || { echo "ZDroid container is not booted."; exit 1; }
         alive "$W/aot.pid" && { echo "AOT compile already running."; exit 0; } ;;
     *)
-        echo "Usage: $0 [status|compile|speed|auto]"
+        echo "Usage: $0 [status|compile|smart|speed|auto]"
         exit 1 ;;
 esac
 
 TARGET_FILTER=speed-profile
 [ "$MODE" = speed ] && TARGET_FILTER=speed
+FORCE_FLAG="-f"
+# 已经是 speed-profile 时的 smart/auto 模式不加 -f，交由 Android 原生 profman 做精确方法去重
+_before_f=$(oat_filter)
+if [ "$MODE" = smart ] || { [ "$MODE" = auto ] && [ "$_before_f" = speed-profile ]; }; then
+    FORCE_FLAG=""
+fi
 
 echo $$ > "$W/aot.pid"
 trap 'rm -f "$W/aot.pid" "$X/aot.allow"' EXIT
@@ -117,8 +123,8 @@ if [ -n "$_wpid" ]; then
     sleep 2
 fi
 
-_pb=$(profile_bytes)
-t "aot: starting $TARGET_FILTER compile for $PKG (profile=${_pb}B, before=$(oat_filter))"
+_pb=$(profile_bytes); _pb=${_pb:-0}
+t "aot($MODE): starting $TARGET_FILTER${FORCE_FLAG:+ (force)} for $PKG (profile=${_pb}B, before=$_before_f)"
 
 # 硬链接零拷贝保护旧 base.odex：installd 会在编译前 unlink 旧路径，若中途超时/被杀立刻回滚防写残
 _odex_orig=$(odex_path || true)
@@ -133,15 +139,21 @@ fi
 : > "$X/aot.allow" 2>/dev/null || true
 chmod 644 "$X/aot.allow" 2>/dev/null || true
 _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
-_aot_out=$(adb_sh_t 600 "nice -n 15 cmd package compile -m $TARGET_FILTER -f $PKG" 2>&1 || true)
+_aot_out=$(adb_sh_t 600 "nice -n 15 cmd package compile -m $TARGET_FILTER $FORCE_FLAG $PKG" 2>&1 || true)
 _after=$(oat_filter)
 if [ "$_after" = "$TARGET_FILTER" ]; then
     rm -f "$X/aot.allow" "$_odex_keep" 2>/dev/null || true
     _t1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    _dt=$((_t1 - _t0))
+    _after_pb=$(profile_bytes); _after_pb=${_after_pb:-0}
     date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
-    echo "${_pb:-0}" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
+    echo "$_after_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
     : > "$W/aot.done" 2>/dev/null || true
-    t "aot: finished in $((_t1 - _t0))s (after=$_after)"
+    if [ -z "$FORCE_FLAG" ] && [ "$_dt" -le 5 ]; then
+        t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B)"
+    else
+        t "aot($MODE): finished in ${_dt}s (after=$_after, prof=${_pb}B -> ${_after_pb}B)"
+    fi
 else
     rm -f "$X/aot.allow"
     _msg=$(printf '%s' "$_aot_out" | tr '\r\n' ' ' | cut -c1-160)

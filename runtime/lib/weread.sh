@@ -245,15 +245,19 @@ weread_after_boot() {
     fi
     chmod 644 "$SYS/data/local/tmp/webview-command-line"
 
-    # 每次开机不持久的系统调优：lmkd、后台进程上限、剪贴板解锁、允许 ANR 等待（不静默秒杀慢启动大 App）
+    # 每次开机不持久的系统调优（纯原生 C 命令，不启 settings/am JVM，省 8–10 秒开机时间）
     kpw4_lmkd_tune
-    adb_sh_t 15 "settings put global hide_error_dialogs 0; service call activity 51 i32 ${PROC_LIMIT:-4}; service call trust 5; setprop pm.dexopt.install verify-at-runtime; setprop pm.dexopt.bg-dexopt verify-at-runtime" >/dev/null 2>&1 || true
+    adb_sh_t 15 "service call activity 51 i32 ${PROC_LIMIT:-4}; service call trust 5; setprop pm.dexopt.install verify-at-runtime; setprop pm.dexopt.bg-dexopt verify-at-runtime" >/dev/null 2>&1 || true
 
-    # 隐藏/恢复 VeraHome 顶部状态栏（时间+电量悬浮条），避免每分钟时钟局部刷新并实现纯净全屏阅读
-    if [ "${HIDE_STATUSBAR:-1}" = 1 ]; then
-        adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 2 i32 1 i32 0; am stopservice com.veradroid.home/.StatusBarService' >/dev/null 2>&1 || true
-    else
-        adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 1 i32 1 i32 0' >/dev/null 2>&1 || true
+    # 隐藏/恢复 VeraHome 顶部状态栏（持久化配置：仅在开关值变化时执行，避免每次开机白起一次 am 进程）
+    _want_sb=${HIDE_STATUSBAR:-1}
+    if [ "$(cat "$SYS/data/.zd-sb-state" 2>/dev/null)" != "$_want_sb" ]; then
+        if [ "$_want_sb" = 1 ]; then
+            adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 2 i32 1 i32 0; am stopservice com.veradroid.home/.StatusBarService' >/dev/null 2>&1 || true
+        else
+            adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 1 i32 1 i32 0' >/dev/null 2>&1 || true
+        fi
+        echo "$_want_sb" > "$SYS/data/.zd-sb-state" 2>/dev/null || true
     fi
 
     # 检查并安装预置/拖入的微信读书 APK
@@ -266,26 +270,22 @@ weread_after_boot() {
         # 若 base.odex 仍未优化（verify-at-runtime / unknown / none，含上次被后台 dex2oat 写坏的情况），
         # 在拉起微信读书前先离线完成一次 interpret-only 预校验（仅一次，约 1–2 分钟），
         # 避免 ART 把 25 个 DEX 全解压到内存导致 89% 内核换页 + TIME_TICK ANR！
-        _cur_oat=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/compiler-filter:/{print $2}')
-        _cur_pb=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/profile bytes:/{print $3}')
-        t "weread: current odex filter=${_cur_oat:-none} profile=${_cur_pb:-0}B"
+        # 一次调用读取 OAT 状态与 profile 大小
+        _aot_st=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null || true)
+        _cur_oat=$(printf '%s\n' "$_aot_st" | awk '/compiler-filter:/{print $2}')
+        _cur_pb=$(printf '%s\n' "$_aot_st" | awk '/profile bytes:/{print $3}'); _cur_pb=${_cur_pb:-0}
+        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0); _last_pb=${_last_pb:-0}
+        [ "$_cur_pb" -lt "$_last_pb" ] 2>/dev/null && _last_pb=0
+        t "weread: current odex filter=${_cur_oat:-none} profile=${_cur_pb}B (last=${_last_pb}B)"
         case "${_cur_oat:-none}" in
             speed|everything) ;;
             speed-profile)
-                # 首次看书翻页后 cur/0/primary.prof 会累积出新的翻页热点（>=4KB）；离线增量重编一次并打标 .zd-aot-v2，以后开机不再等待
-                if [ ! -f "$SYS/data/.zd-aot-v2" ] && [ "${_cur_pb:-0}" -ge 4096 ] 2>/dev/null; then
-                    t "weread: refreshing speed-profile offline with reading/page-turn profile (${_cur_pb}B)"
-                    zd_splash "检测到新的翻页/阅读热点，正在增量优化…
-
-仅执行一次（约 2–3 分钟），完成后翻页更流畅" 32
-                    _vt0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
-                    if ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile; then
-                        _vt1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
-                        : > "$SYS/data/.zd-aot-v2" 2>/dev/null || true
-                        t "weread: offline speed-profile refresh OK in $((_vt1 - _vt0))s"
-                    else
-                        t "weread: offline speed-profile refresh incomplete, kept previous odex"
-                    fi
+                # 零冷却双层守门：净增 >= AOT_BOOT_DELTA_KB（默认 4KB）时交由 profman 无 -f 去重判定（无真新增 0.2s 跳过）
+                _min_delta=$(( ${AOT_BOOT_DELTA_KB:-4} * 1024 ))
+                if [ "$_min_delta" -gt 0 ] 2>/dev/null && [ $((_cur_pb - _last_pb)) -ge "$_min_delta" ] 2>/dev/null; then
+                    t "weread: profile grew +$((_cur_pb - _last_pb))B (>= ${_min_delta}B), checking with profman (no -f)"
+                    zd_splash "正在检查新阅读热点（无新增将瞬间跳过）…" 32
+                    ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart || true
                 fi ;;
             interpret-only)
                 # 若已经积累 >= 4KB 热点档案，趁微信读书尚未启动（内存最充裕）一步离线升级到 speed-profile（自带硬链接原子回滚）

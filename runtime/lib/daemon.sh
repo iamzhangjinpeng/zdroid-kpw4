@@ -222,9 +222,9 @@ cmd_listen() {
                       fi ) </dev/null >/dev/null 2>&1 3>&- &
                     echo $! > "$W/minipanel.pid"
                 elif [ "${NATIVE_PANEL:-0}" != 1 ]; then
-                    # VeraHome 中文悬浮面板：action.sh 已写 act.panel，若 1 秒内未被 HostService 消费则兜底调 PanelActivity
+                    # VeraHome 中文悬浮面板：action.sh 已写 act.panel，若 0.4 秒内未被 HostService 消费则兜底调 PanelActivity
                     ( status_write
-                      sleep 1
+                      usleep 400000 2>/dev/null || sleep 1
                       if [ -f "$X/ctl/act.panel" ]; then
                           rm -f "$X/ctl/act.panel"
                           adb_sh_t 8 'am start -n com.veradroid.home/.PanelActivity' >/dev/null 2>&1 || true
