@@ -63,6 +63,7 @@ case "$MODE" in
         rm -rf "$_dst/runtime" "$_dst/config" "$_dst/entries" "$_dst/installer" "$_dst/tools" "$_dst/assets"
         cp -R "$REPO/runtime" "$REPO/config" "$REPO/entries" "$REPO/installer" "$REPO/tools" "$REPO/assets" "$REPO/LICENSE" "$_dst/"
         cp -f "$REPO/entries/ZDroid-Install.sh" "$TARGET/documents/ZDroid-Install.sh"
+        rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         echo "[deploy] staged standalone offline bundle (including KPW4 assets/) to $_dst"
         echo "[deploy] installed bookshelf installer: $TARGET/documents/ZDroid-Install.sh"
         echo "Next steps:"
@@ -89,6 +90,7 @@ case "$MODE" in
             [ -f "$TARGET/documents/$_e" ] && [ -f "$REPO/entries/$_e" ] \
                 && cp -f "$REPO/entries/$_e" "$TARGET/documents/$_e" 2>/dev/null || true
         done
+        rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         cp -f "$REPO/tools/diag-kpw4.sh" "$_dst/tools/diag-kpw4.sh"
         echo "[deploy] updated $_dst (previous version backed up to $_bak)" ;;
     --ssh)

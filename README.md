@@ -22,8 +22,8 @@
   - `xlog / tlog / bugly / beacon / mars / code_cache` 挂载 `tmpfs` 零落盘；屏蔽 RDelivery/RConfig 热更域名；自动只读映射 Kindle 自带字体到 `/storage/emulated/0/KindleFonts`。
   - 拦截 Android 后台 `BackgroundDexOptService` 写坏 `base.odex`；首次启动自动离线预校验（`interpret-only`），积累热点后自动升级为 `speed-profile` 机器码（带硬链接原子回滚保护）；此后采用**零冷却双层守门策略**（`AOT_BOOT_DELTA_KB=4`）：净新增热点不足 4 KB 时 0ms 跳过，超过 4 KB 时调用不带 `-f` 的 `cmd package compile -m speed-profile`，交由 Android 原生 `profman` 做精确方法去重（无实质新增 0.2s 跳过，彻底杜绝无效编译与闪存磨损）。
 - **续航与双模式安全进出**：
-  - 默认 **`KINDLE_UI=stop`**（推荐跑微信读书 `2.1.2`）：停掉 Amazon `cvm` 框架多释放 **80–110 MB** 真实物理内存；退出时通过 `lipc-probe` 稳妥拉回 `KPPMainApp`（约 8–10 秒）并完成 USB 挂载自检。
-  - 可选 **`KINDLE_UI=freeze`**（适合轻量版 `1.9.7`）：保留 Kindle 框架，~1 秒冻结/解冻秒切书架。
+  - 默认 **`KINDLE_UI=stop`**（已实机完整验证，推荐跑微信读书 `2.1.2`）：停掉 Amazon `cvm` 框架多释放 **80–110 MB** 真实物理内存；退出时通过 `lipc-probe` 稳妥拉回 `KPPMainApp`（约 8–10 秒）并完成 USB 挂载自检。
+  - 可选 **`KINDLE_UI=freeze`**（适合轻量版 `1.9.7`，理论兼容、尚未在实机深度验证）：保留 Kindle 框架，~1 秒冻结/解冻秒切书架；需手动在 `user.conf` 中设置 `KINDLE_UI=freeze` 开启。
   - 休眠与唤醒：合盖/按电源键自动显示当前在读书封并冻结省电，**开盖 3 秒分步解冻（`android_thaw_staged`）秒回阅读页**（短时暂停看书建议直接合盖休眠，无需退回 Kindle）；连续息屏 8 小时自动彻底退出省电。
 - **书架零 SSH 体验**：内置**无边框微信读书官方黑白图标**（300×450 纸白书封）的书架脚本，无需电脑或 SSH 即可安装、启动与导出诊断日志。
 
@@ -66,34 +66,41 @@
 
 ## 三、完整安装流程（零 SSH，纯离线）
 
-### 前置条件
-1. 一台已越狱的 **Kindle Paperwhite 4**（内核 `4.1.15-lab126`，已支持固件 `5.15.1` / `5.16.10.0.1` / `5.17.1.0.3` / `5.18.1`）。
+### 前置条件与实机验证范围
+1. 一台已越狱的 **Kindle Paperwhite 4**（内核 `4.1.15-lab126`，驱动已包含固件 `5.15.1` / `5.16.10.0.1` / `5.17.1.0.3` / `5.18.1`）。
+   - **已实机完整验证环境**：KPW4 固件 `5.18.1` + 微信读书墨水屏版 **`2.1.2`** + 默认 `KINDLE_UI=stop`。其他固件及 `1.9.7` / `freeze` 模式为代码兼容，暂未做全流程实机深测。
 2. Kindle 已安装可从书架直接运行 `documents/*.sh` 的脚本启动器（如 WinterBreak / `sh_integration_launcher`，即书架里能运行 `KOReader.sh` / `kTerm.sh` 的环境）。
 3. Kindle 可用存储空间 >= **2.0 GB**（镜像默认 1.5 GB + 安装期临时源包 134 MB）。
 
-### 第 1 步：克隆本仓库并下载本地底座与 APK（仅保存在本地）
+### 第 1 步：克隆本仓库并准备本地 KPW4 底座资产（二选一）
 
 ```sh
 git clone https://github.com/iamzhangjinpeng/zdroid-kpw4.git
 cd zdroid-kpw4
 ```
 
-自行下载以下 3 个文件保存到电脑本地任意文件夹（例如 `~/Downloads/vera/`，**切勿提交到 Git**）：
-1. **VeraDroid Mini Legacy 发布包**：`veradroid-mini-legacy-0.1.0.tar.gz`（从上游 [veradroid-mini Releases](https://github.com/xyc0677/veradroid-mini/releases) 获取）
-2. **VeraDroid Offline Legacy 发布包**：`VeraDroid-Offline-Legacy.zip`（或其中的 `veradroid-legacy-0.9.5.tar.gz`，从上游 [veradroid Releases](https://github.com/xyc0677/veradroid/releases) 获取）
-3. **微信读书墨水屏版 APK**：推荐 `weread_2.1.2`（功能完整，搭配默认 `KINDLE_UI=stop`）或轻量版 `weread_1.9.7`（37 MB，可改用 `KINDLE_UI=freeze` 秒切书架）
+#### 方式 A（推荐，直接从本仓库 Release 一步到位，无需再去上游下载提取）
+前往本仓库的 **[Releases (`v1.0.0`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.0.0)** 下载 `zdroid-kpw4-assets-offline.tar.gz`（约 127 MB，纯开源 KPW4 底座，不含闭源微信读书 APK），解压到仓库根目录并校验：
 
-### 第 2 步：在电脑本地一键提取并校验 KPW4 底座资产
+```sh
+tar -xzf /path/to/zdroid-kpw4-assets-offline.tar.gz -C .
+sh tools/prepare-assets.sh --verify
+```
 
-运行本仓库内置的提取脚本，会自动从两个上游包中只抽取 KPW4 所需的 15 个二进制、4.1.15 内核模块与 rootfs 到本地 `assets/`，并对照 `assets/MANIFEST.txt` 做 SHA-256 校验：
+#### 方式 B（从上游原始发布包自行提取）
+如果不使用本仓库的离线底座包，也可以自行下载以下两个上游开源发布包，然后运行 `prepare-assets.sh` 自动提取与校验：
+1. `veradroid-mini-legacy-0.1.0.tar.gz`（[veradroid-mini Releases](https://github.com/xyc0677/veradroid-mini/releases)）
+2. `VeraDroid-Offline-Legacy.zip`（或其中的 `veradroid-legacy-0.9.5.tar.gz`，[veradroid Releases](https://github.com/xyc0677/veradroid/releases)）
 
 ```sh
 sh tools/prepare-assets.sh \
-    --mini   ~/Downloads/vera/veradroid-mini-legacy-0.1.0.tar.gz \
-    --legacy ~/Downloads/vera/VeraDroid-Offline-Legacy.zip
+    --mini   /path/to/veradroid-mini-legacy-0.1.0.tar.gz \
+    --legacy /path/to/VeraDroid-Offline-Legacy.zip
 ```
 
-> 后续可随时执行 `sh tools/prepare-assets.sh --verify` 复查本地 `assets/` 完整性。
+### 第 2 步：自行准备微信读书墨水屏版 APK（切勿提交到 Git）
+
+请自行从官方渠道下载 **微信读书墨水屏版 `2.1.2` APK**（已实机验证；如需尝试轻量版 `1.9.7`，请同样自行下载并注意尚未实机深测），保存在电脑本地目录备用。
 
 ### 第 3 步：USB 拷贝离线安装包与微信读书 APK 到 Kindle
 
