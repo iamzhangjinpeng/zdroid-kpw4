@@ -55,12 +55,11 @@ case "$MODE" in
         esac
         _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
         _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
-        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0); _last_pb=${_last_pb:-0}
         _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
         if [ "$_cur_f" = speed-profile ]; then
-            if [ $((_now - _last)) -lt 604800 ] 2>/dev/null || [ $((_cur_pb - _last_pb)) -lt 2048 ] 2>/dev/null; then
+            if [ $((_now - _last)) -lt 604800 ] 2>/dev/null || [ "$_cur_pb" -lt 4096 ] 2>/dev/null; then
                 : > "$W/aot.done" 2>/dev/null || true
-                t "aot(auto): already speed-profile (age=$(( (_now - _last) / 3600 ))h, prof=${_cur_pb}B vs ${_last_pb}B), skipping"
+                t "aot(auto): already speed-profile (age=$(( (_now - _last) / 3600 ))h, new_prof=${_cur_pb}B), skipping"
                 exit 0
             fi
         fi

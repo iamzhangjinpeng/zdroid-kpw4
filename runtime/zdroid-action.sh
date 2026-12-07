@@ -89,8 +89,14 @@ run_action() {
     case "$1" in
         ''|none) ;;
         panel)
-            [ "${NATIVE_PANEL:-1}" = 1 ] || hint panel "PANEL|控制面板"
-            send_cmd panel ;;
+            if [ "${NATIVE_PANEL:-0}" = 1 ]; then
+                send_cmd panel
+            else
+                hint panel "PANEL|控制面板"
+                send_cmd status
+                : > "$X/ctl/.act.panel.$$" 2>/dev/null && mv -f "$X/ctl/.act.panel.$$" "$X/ctl/act.panel" 2>/dev/null || true
+                send_cmd panel
+            fi ;;
         clear|refresh)
             hint clear "REFRESH|清残影"
             _p=$(cat "$W/epd.pid" 2>/dev/null)

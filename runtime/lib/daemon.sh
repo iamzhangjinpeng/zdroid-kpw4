@@ -204,7 +204,7 @@ cmd_listen() {
             wifi)
                 case "$_a" in 0|1) wifi_set "$_a"; status_write ;; esac ;;
             panel)
-                if [ "${NATIVE_PANEL:-1}" = 1 ] && [ -x "$ZD/bin/vdminipanel" ] && ! alive "$W/minipanel.pid"; then
+                if [ "${NATIVE_PANEL:-0}" = 1 ] && [ -x "$ZD/bin/vdminipanel" ] && ! alive "$W/minipanel.pid"; then
                     ( status_write
                       _np_touch=$(awk '/^N: Name="veradroid-touch"/{m=1;next} /^$/{m=0} m && /^H: Handlers=/{for(i=1;i<=NF;i++) if(match($i, /event[0-9]+$/)){print "/dev/input/" substr($i, RSTART); exit}}' /proc/bus/input/devices 2>/dev/null)
                       if [ -n "$_np_touch" ] && [ -c "$_np_touch" ]; then
@@ -221,6 +221,14 @@ cmd_listen() {
                           rm -f "$W/minipanel.pid"
                       fi ) </dev/null >/dev/null 2>&1 3>&- &
                     echo $! > "$W/minipanel.pid"
+                elif [ "${NATIVE_PANEL:-0}" != 1 ]; then
+                    # VeraHome 中文悬浮面板：action.sh 已写 act.panel，若 1 秒内未被 HostService 消费则兜底调 PanelActivity
+                    ( status_write
+                      sleep 1
+                      if [ -f "$X/ctl/act.panel" ]; then
+                          rm -f "$X/ctl/act.panel"
+                          adb_sh_t 8 'am start -n com.veradroid.home/.PanelActivity' >/dev/null 2>&1 || true
+                      fi ) </dev/null >/dev/null 2>&1 3>&- &
                 fi ;;
             full)
                 epd_send FULL || true ;;

@@ -148,7 +148,7 @@ weread_install_pending_apks() {
                 *Success*)
                     t "weread: installed $_bn OK"
                     rm -f "$SYS/preinstall/$_bn" "/mnt/us/zdroid-apks/$_bn" "/mnt/base-us/zdroid-apks/$_bn" \
-                          "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" 2>/dev/null || true ;;
+                          "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" 2>/dev/null || true ;;
                 *)
                     t "weread: install $_bn FAILED: $(printf '%s' "$_res" | tr '\r\n' ' ' | cut -c1-160)"
                     mv -f "$_apk" "$_apk.failed" 2>/dev/null || true ;;
@@ -157,24 +157,32 @@ weread_install_pending_apks() {
     done
 }
 
-# 避开每分钟 :45-:59 秒段，为冷启动争取完整 60+ 秒窗口防 TIME_TICK 10s ANR
+# 避开每分钟 :32-:59 秒段，为微信读书 2.1.2 冷启动留足 38+ 秒窗口，彻底避开整点 TIME_TICK 10s ANR
 weread_wait_tick_window() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     pidof "$_pkg" >/dev/null 2>&1 && return 0
     _sec=$(date +%S 2>/dev/null || echo 0)
     _sec=${_sec#0}
-    if [ "${_sec:-0}" -ge 45 ] 2>/dev/null; then
+    if [ "${_sec:-0}" -ge 32 ] 2>/dev/null; then
         _wait=$((62 - _sec))
         t "weread: waiting ${_wait}s past :00 TIME_TICK before cold launch"
         sleep "$_wait"
     fi
 }
 
-# 可靠拉起微信读书主界面
+# 可靠拉起微信读书主界面（先解析并缓存 LauncherActivity，避免查表耗 5s 挤掉冷启动安全窗口）
 weread_launch() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _act=$(cat "$W/weread.act" 2>/dev/null || true)
+    if [ -z "$_act" ]; then
+        if [ "$_pkg" = com.tencent.weread.eink ]; then
+            _act="com.tencent.weread.eink/com.tencent.weread.LauncherActivity"
+        else
+            _act=$(adb_sh_t 15 "cmd package resolve-activity --brief $_pkg 2>/dev/null | tail -n 1" 2>/dev/null | tr -d '\r\n')
+        fi
+        case "$_act" in */*) echo "$_act" > "$W/weread.act" 2>/dev/null || true ;; esac
+    fi
     weread_wait_tick_window
-    _act=$(adb_sh_t 15 "cmd package resolve-activity --brief $_pkg 2>/dev/null | tail -n 1" 2>/dev/null | tr -d '\r\n')
     case "$_act" in
         */*)
             _lout=$(adb_sh_t 30 "am start -f 0x10200000 -n $_act" 2>&1 | tr '\r\n' ' ' | cut -c1-120)
@@ -262,7 +270,23 @@ weread_after_boot() {
         _cur_pb=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/profile bytes:/{print $3}')
         t "weread: current odex filter=${_cur_oat:-none} profile=${_cur_pb:-0}B"
         case "${_cur_oat:-none}" in
-            speed-profile|speed|everything) ;;
+            speed|everything) ;;
+            speed-profile)
+                # 首次看书翻页后 cur/0/primary.prof 会累积出新的翻页热点（>=4KB）；离线增量重编一次并打标 .zd-aot-v2，以后开机不再等待
+                if [ ! -f "$SYS/data/.zd-aot-v2" ] && [ "${_cur_pb:-0}" -ge 4096 ] 2>/dev/null; then
+                    t "weread: refreshing speed-profile offline with reading/page-turn profile (${_cur_pb}B)"
+                    zd_splash "检测到新的翻页/阅读热点，正在增量优化…
+
+仅执行一次（约 2–3 分钟），完成后翻页更流畅" 32
+                    _vt0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+                    if ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile; then
+                        _vt1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+                        : > "$SYS/data/.zd-aot-v2" 2>/dev/null || true
+                        t "weread: offline speed-profile refresh OK in $((_vt1 - _vt0))s"
+                    else
+                        t "weread: offline speed-profile refresh incomplete, kept previous odex"
+                    fi
+                fi ;;
             interpret-only)
                 # 若已经积累 >= 4KB 热点档案，趁微信读书尚未启动（内存最充裕）一步离线升级到 speed-profile（自带硬链接原子回滚）
                 if [ "${_cur_pb:-0}" -ge 4096 ] 2>/dev/null; then
