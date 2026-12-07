@@ -280,10 +280,10 @@ weread_after_boot() {
         case "${_cur_oat:-none}" in
             speed|everything) ;;
             speed-profile)
-                # 零冷却双层守门：净增 >= AOT_BOOT_DELTA_KB（默认 4KB）时交由 profman 无 -f 去重判定（无真新增 0.2s 跳过）
-                _min_delta=$(( ${AOT_BOOT_DELTA_KB:-4} * 1024 ))
+                # 已是 speed-profile：默认 AOT_BOOT_DELTA_KB=0（0秒跳过直进微信读书，避免 ProfileSaver 每次写 6KB 导致反复重编）
+                _min_delta=$(( ${AOT_BOOT_DELTA_KB:-0} * 1024 ))
                 if [ "$_min_delta" -gt 0 ] 2>/dev/null && [ $((_cur_pb - _last_pb)) -ge "$_min_delta" ] 2>/dev/null; then
-                    t "weread: profile grew +$((_cur_pb - _last_pb))B (>= ${_min_delta}B), checking with profman (no -f)"
+                    t "weread: profile grew +$((_cur_pb - _last_pb))B (>= ${_min_delta}B), checking with profman (--check-prof true)"
                     zd_splash "正在检查新阅读热点（无新增将瞬间跳过）…" 32
                     ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart || true
                 fi ;;

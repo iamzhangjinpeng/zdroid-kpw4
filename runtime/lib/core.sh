@@ -264,6 +264,32 @@ storage_umount() {
         _i=0
         while ! umount "$SYS" 2>/dev/null; do
             _i=$((_i + 1))
+            # 第 5 次（1 秒）仍忙时，精准清掉仍占住 $SYS（如残留日志 FD / 孤儿 sleep）的非祖先宿主进程，确保退出可顺利插 USB
+            if [ "$_i" -eq 5 ] || [ "$_i" -eq 15 ]; then
+                _uanc=" $$ "
+                _up=$$; _ua=0
+                while [ "$_ua" -lt 16 ]; do
+                    _up=$(awk '$1 == "PPid:" {print $2; exit}' "/proc/$_up/status" 2>/dev/null)
+                    case "$_up" in ''|0|1|*[!0-9]*) break ;; esac
+                    _uanc="$_uanc$_up "
+                    _ua=$((_ua + 1))
+                done
+                for _hp in /proc/[0-9]*; do
+                    _hpid=${_hp#/proc/}
+                    case "$_uanc" in *" $_hpid "*) continue ;; esac
+                    _hit=0
+                    case "$(readlink "$_hp/cwd" 2>/dev/null || true)" in "$SYS"|"$SYS"/*) _hit=1 ;; esac
+                    if [ "$_hit" = 0 ]; then
+                        for _hfd in "$_hp"/fd/*; do
+                            case "$(readlink "$_hfd" 2>/dev/null || true)" in "$SYS"|"$SYS"/*) _hit=1; break ;; esac
+                        done
+                    fi
+                    if [ "$_hit" = 1 ]; then
+                        t "storage: killing lingering holder pid=$_hpid ($(cat "$_hp/comm" 2>/dev/null))"
+                        kill -9 "$_hpid" 2>/dev/null || true
+                    fi
+                done
+            fi
             [ "$_i" -ge 25 ] && { t "storage: $SYS still busy after 5s"; break; }
             usleep 200000 2>/dev/null || sleep 1
         done

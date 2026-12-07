@@ -54,14 +54,15 @@ case "$MODE" in
                 t "aot(auto): already $_cur_f, skipping to avoid downgrade"
                 exit 0 ;;
         esac
+        _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
+        _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
         _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
-        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0); _last_pb=${_last_pb:-0}
-        [ "$_cur_pb" -lt "$_last_pb" ] 2>/dev/null && _last_pb=0
-        _min_delta=$(( ${AOT_BOOT_DELTA_KB:-4} * 1024 ))
-        [ "$_min_delta" -le 0 ] 2>/dev/null && _min_delta=4096
-        if [ "$_cur_f" = speed-profile ] && [ $((_cur_pb - _last_pb)) -lt "$_min_delta" ] 2>/dev/null; then
-            # 暂不写 aot.done，若本次充电阅读继续攒够新热点下轮仍可触发；静默跳过防刷屏
-            exit 0
+        if [ "$_cur_f" = speed-profile ]; then
+            # 已是 speed-profile：至少间隔 7 天且有新热点才触发充电检查，防重复写盘
+            if [ $((_now - _last)) -lt 604800 ] 2>/dev/null || [ "$_cur_pb" -lt 4096 ] 2>/dev/null; then
+                : > "$W/aot.done" 2>/dev/null || true
+                exit 0
+            fi
         fi
         # 先等待用户空闲 60 秒（避免阅读翻页中途抢占单核 CPU）
         sleep 60
@@ -85,8 +86,7 @@ case "$MODE" in
             sleep 2
         fi
         _pb=$(profile_bytes); _pb=${_pb:-0}
-        [ "$_pb" -lt "$_last_pb" ] 2>/dev/null && _last_pb=0
-        if [ "$_pb" -lt 4096 ] 2>/dev/null || { [ "$_cur_f" = speed-profile ] && [ $((_pb - _last_pb)) -lt "$_min_delta" ] 2>/dev/null; }; then
+        if [ "$_pb" -lt 4096 ] 2>/dev/null; then
             exit 0
         fi ;;
     compile|smart|speed)
@@ -100,10 +100,10 @@ esac
 TARGET_FILTER=speed-profile
 [ "$MODE" = speed ] && TARGET_FILTER=speed
 FORCE_FLAG="-f"
-# 已经是 speed-profile 时的 smart/auto 模式不加 -f，交由 Android 原生 profman 做精确方法去重
+# 已经是 speed-profile 时的 smart/auto 模式使用 --check-prof true（不加 -f），确保 Android 7.1 真正走 profman 去重判定
 _before_f=$(oat_filter)
 if [ "$MODE" = smart ] || { [ "$MODE" = auto ] && [ "$_before_f" = speed-profile ]; }; then
-    FORCE_FLAG=""
+    FORCE_FLAG="--check-prof true"
 fi
 
 echo $$ > "$W/aot.pid"
@@ -151,7 +151,7 @@ if [ "$_after" = "$TARGET_FILTER" ]; then
     date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
     echo "$_after_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
     : > "$W/aot.done" 2>/dev/null || true
-    if [ -z "$FORCE_FLAG" ] && [ "$_dt" -le 5 ]; then
+    if [ "$FORCE_FLAG" != "-f" ] && [ "$_dt" -le 5 ]; then
         t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B)"
     else
         t "aot($MODE): finished in ${_dt}s (after=$_after, prof=${_pb}B -> ${_after_pb}B)"
