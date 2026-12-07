@@ -57,9 +57,11 @@ case "$MODE" in
         _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
         _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
         _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
+        _int_s=$(( ${AOT_BOOT_INTERVAL_D:-7} * 86400 ))
+        [ "$_int_s" -le 0 ] 2>/dev/null && _int_s=604800
         if [ "$_cur_f" = speed-profile ]; then
-            # 已是 speed-profile：至少间隔 7 天且有新热点才触发充电检查，防重复写盘
-            if [ $((_now - _last)) -lt 604800 ] 2>/dev/null || [ "$_cur_pb" -lt 4096 ] 2>/dev/null; then
+            # 已是 speed-profile：至少间隔 7 天且时钟有效、有新热点才触发充电检查，防重复写盘
+            if [ "$_now" -lt 1700000000 ] 2>/dev/null || [ $((_now - _last)) -lt "$_int_s" ] 2>/dev/null || [ "$_cur_pb" -lt 4096 ] 2>/dev/null; then
                 : > "$W/aot.done" 2>/dev/null || true
                 exit 0
             fi

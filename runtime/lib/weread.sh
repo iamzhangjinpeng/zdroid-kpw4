@@ -274,17 +274,21 @@ weread_after_boot() {
         _aot_st=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null || true)
         _cur_oat=$(printf '%s\n' "$_aot_st" | awk '/compiler-filter:/{print $2}')
         _cur_pb=$(printf '%s\n' "$_aot_st" | awk '/profile bytes:/{print $3}'); _cur_pb=${_cur_pb:-0}
-        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0); _last_pb=${_last_pb:-0}
-        [ "$_cur_pb" -lt "$_last_pb" ] 2>/dev/null && _last_pb=0
-        t "weread: current odex filter=${_cur_oat:-none} profile=${_cur_pb}B (last=${_last_pb}B)"
+        t "weread: current odex filter=${_cur_oat:-none} profile=${_cur_pb}B"
         case "${_cur_oat:-none}" in
             speed|everything) ;;
             speed-profile)
-                # 已是 speed-profile：默认 AOT_BOOT_DELTA_KB=0（0秒跳过直进微信读书，避免 ProfileSaver 每次写 6KB 导致反复重编）
-                _min_delta=$(( ${AOT_BOOT_DELTA_KB:-0} * 1024 ))
-                if [ "$_min_delta" -gt 0 ] 2>/dev/null && [ $((_cur_pb - _last_pb)) -ge "$_min_delta" ] 2>/dev/null; then
-                    t "weread: profile grew +$((_cur_pb - _last_pb))B (>= ${_min_delta}B), checking with profman (--check-prof true)"
-                    zd_splash "正在检查新阅读热点（无新增将瞬间跳过）…" 32
+                # 已是 speed-profile：开机距上次检查满 AOT_BOOT_INTERVAL_D 天（默认 7 天）且有新热点（>=4KB）时，
+                # 调用 --check-prof true 由 profman 去重判定（真新增 >=2% 才合编，否则 3–5s 跳过并刷新 .zd-aot.ts）
+                _int_d=${AOT_BOOT_INTERVAL_D:-7}
+                _now_ts=$(date +%s 2>/dev/null || echo 0); _now_ts=${_now_ts:-0}
+                _last_ts=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last_ts=${_last_ts:-0}
+                if [ "$_int_d" -gt 0 ] 2>/dev/null \
+                   && [ "$_now_ts" -ge 1700000000 ] 2>/dev/null \
+                   && [ "$_cur_pb" -ge 4096 ] 2>/dev/null \
+                   && [ $((_now_ts - _last_ts)) -ge $((_int_d * 86400)) ] 2>/dev/null; then
+                    t "weread: ${_int_d}d AOT check due (age=$(( (_now_ts - _last_ts) / 86400 ))d, prof=${_cur_pb}B), running --check-prof true"
+                    zd_splash "正在例行检查阅读热点（无新增将快速跳过）…" 32
                     ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart || true
                 fi ;;
             interpret-only)

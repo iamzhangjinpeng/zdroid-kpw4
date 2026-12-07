@@ -83,9 +83,9 @@ sync
 ### 第 4 步：第 2 次及以后启动（自动热点编译，后续 0 秒直进）
 
 - **第 2 次启动 `ZDroid WeRead`**：系统检测到你刚才看书已经攒出阅读/翻页热点，会在进微信读书前自动把常用路径编译为 ARM 原生机器码（屏幕提示 **`正在将已记录的阅读热点编译为机器码…`**，耗时约 **2–3 分钟**）；编完后翻页、加载会明显更快。
-- **第 3 次及以后的日常启动**：
-  - 已经具备 `speed-profile` 机器码后，**每次冷启动直接 0 秒跳过编译**，约 **40 秒** 直进微信读书；
-  - 后续若满 **7 天**且你在**插电空闲**状态，系统会自动调用 `--check-prof true` 做一次静默热点增量维护，既保证越用越顺手，又绝不拖慢日常开机、不反复损耗闪存。
+- **第 3 次及以后的日常启动（每 7 天自动体检，平时 0 秒直进）**：
+  - 7 天内的每次开机直接 **0 秒跳过编译**，约 **35–40 秒** 直进微信读书；
+  - 距上次检查满 **7 天**（`AOT_BOOT_INTERVAL_D=7`）且存在新热点时，下次从 Kindle 启动微信读书前会自动调用 `--check-prof true` 由 `profman` 做精确去重判定：真新增 **>= 2%** 立即合编进机器码，无实质新增则 **3–5 秒跳过**并刷新计时，不依赖亮屏插电、也绝不反复磨损闪存。
 
 ---
 
@@ -150,7 +150,7 @@ sync
 
 - **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），每 `3s` 清理镜像与底层块设备冗余页缓存，eMMC `128 KB` / loop `64 KB` 预读；实机 `kworker/u2` 从 **29% → 0.6%**，`kswapd0` 从 **3.3% → 0%**，主缺页频率降 **80 倍以上**。
 - **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=15`、`BOOST_MS=420`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
-- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的任意参数（如 `TZ_OVERRIDE`、`AOT_BOOT_DELTA_KB`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。
+- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的任意参数（如 `TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。
 - **热更新与上游跟踪**：
   ```sh
   sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync   # USB 热更（自动 sh -n 校验）
