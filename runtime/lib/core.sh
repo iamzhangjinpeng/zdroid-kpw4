@@ -266,7 +266,7 @@ storage_umount() {
             _i=$((_i + 1))
             # 第 5 次（1 秒）仍忙时，精准清掉仍占住 $SYS（如残留日志 FD / 孤儿 sleep）的非祖先宿主进程，确保退出可顺利插 USB
             if [ "$_i" -eq 5 ] || [ "$_i" -eq 15 ]; then
-                _uanc=" $$ "
+                _uanc=" 1 $$ "
                 _up=$$; _ua=0
                 while [ "$_ua" -lt 16 ]; do
                     _up=$(awk '$1 == "PPid:" {print $2; exit}' "/proc/$_up/status" 2>/dev/null)

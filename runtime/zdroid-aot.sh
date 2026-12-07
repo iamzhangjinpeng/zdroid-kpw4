@@ -128,7 +128,7 @@ if [ "$MODE" != auto ]; then
 fi
 
 _pb=$(profile_bytes); _pb=${_pb:-0}
-t "aot($MODE): starting $TARGET_FILTER${FORCE_FLAG:+ (force)} for $PKG (profile=${_pb}B, before=$_before_f)"
+t "aot($MODE): starting $TARGET_FILTER ($FORCE_FLAG) for $PKG (profile=${_pb}B, before=$_before_f)"
 
 # 硬链接零拷贝保护旧 base.odex：installd 会在编译前 unlink 旧路径，若中途超时/被杀立刻回滚防写残
 _odex_orig=$(odex_path || true)
@@ -153,7 +153,7 @@ if [ "$_after" = "$TARGET_FILTER" ]; then
     date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
     echo "$_after_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
     : > "$W/aot.done" 2>/dev/null || true
-    if [ "$FORCE_FLAG" != "-f" ] && [ "$_dt" -le 5 ]; then
+    if [ "$FORCE_FLAG" != "-f" ] && [ "$_dt" -le 15 ]; then
         t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B)"
     else
         t "aot($MODE): finished in ${_dt}s (after=$_after, prof=${_pb}B -> ${_after_pb}B)"
