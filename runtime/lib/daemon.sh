@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 超轻看门狗（60s 周期、零 dumpsys window）、积极 Wi-Fi 省电与 cmd FIFO 监听
+
+# --- 1. 状态写入（仅在面板请求时按需执行，平时零轮询）---
+# 注意：KPW4 的 max77796-battery/uevent 超过 28 行，严禁写入 change（会导致原生 powerd 堆越界 SIGABRT）
+status_write() {
+    _p=com.lab126.powerd
+    _bat=$(lipc-get-prop "$_p" battLevel 2>/dev/null)
+    _chg=$(lipc-get-prop "$_p" isCharging 2>/dev/null)
+    _fl=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
+    _flmax=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null)
+    _wifi=$(wifi_state)
+    _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
+    _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
+    _t="$X/ctl/status.tmp.$$"
+    {
+        echo "battery=${_bat:-0}"
+        echo "charging=${_chg:-0}"
+        echo "light=${_fl:-0}"
+        echo "lightmax=${_flmax:-24}"
+        echo "haslight=1"
+        echo "haswarmth=0"
+        echo "warmth=0"
+        echo "wifi=${_wifi:-0}"
+        echo "invert=${KFB_INVERT:-0}"
+        echo "directboot=0"
+        echo "minibuild=kpw4-1.0"
+        echo "memfree_mb=${_mem:-0}"
+        echo "memavail_mb=${_mem:-0}"
+        echo "diskfree_mb=${_disk:-0}"
+        echo "turbo=1"
+    } > "$_t" && chmod 644 "$_t" && mv -f "$_t" "$X/ctl/status" || rm -f "$_t"
+}
+
+# --- 2. 面板/配置热应用 ---
+settings_apply_live() {
+    _sf="$W/settings.apply.$$"
+    mv -f "$X/home/settings.new" "$_sf" 2>/dev/null || mv -f "$X/ctl/settings.new" "$_sf" 2>/dev/null || return 0
+    if [ -s "$_sf" ]; then
+        while IFS='=' read -r _k _v; do
+            case "$_k" in
+                KFB_SMOOTH|KFB_CONTRAST|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ROTATE|KFB_ANIM_MODE|KINDLE_UI|BOOST_MS)
+                    case "$_v" in ''|*[!0-9A-Za-z._]*) continue ;; esac
+                    zd_conf_set "$USER_CONF" "$_k" "$_v" || true ;;
+            esac
+        done < "$_sf"
+    fi
+    rm -f "$_sf"
+    _old_rot=$(cat "$W/rotate" 2>/dev/null || echo 0)
+    zd_load_conf
+    settings_publish
+    gestures_write
+    epd_send SET "$KFB_CONTRAST" 0 "$KFB_FLASH" "$KFB_INVERT" "$KFB_MODE" "$KFB_SETTLE" "${KFB_LIGHTF:-0}" "${KFB_DARKEN:-0}" || true
+    epd_send HOLD "${KFB_HOLD:-0}" || true
+    if [ "${KFB_ROTATE:-0}" != "$_old_rot" ]; then
+        if [ $(( (KFB_ROTATE - _old_rot) % 180 )) -eq 0 ]; then
+            epd_send ROT "${KFB_ROTATE:-0}" || true
+            echo "${KFB_ROTATE:-0}" > "$W/rotate"
+        else
+            t "rotate: $_old_rot -> $KFB_ROTATE requires container restart"
+            do_restart
+        fi
+    fi
+}
+
+# --- 3. 返回 Kindle / 彻底关闭 / 重启 ---
+do_exit() {
+    touch "$W/exit.ack" 2>/dev/null || true
+    mkdir "$W/exiting" 2>/dev/null || return 0
+    exec 3>&- 2>/dev/null || true
+    zd_load_conf
+    t "daemon: return to kindle requested (RETURN_MODE=$RETURN_MODE)"
+
+    # 尚未开机完成时直接彻底停止，不冻结半截系统
+    if [ ! -f "$W/booted" ]; then
+        exec >>/tmp/zdroid-kpw4-stop.log 2>&1
+        ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1
+        exit 0
+    fi
+
+    if [ "$RETURN_MODE" = freeze ]; then
+        touch "$X/ctl/sleep"
+        if android_freeze; then
+            touch "$W/frozen"
+            kpw4_cpu_tune_restore
+            kpw4_cpu_restore
+            input_release
+            wifi_restore_iface
+            sleep_watch_stop
+            kpw4_dedup_stop
+            alive "$W/minipanel.pid" && kill "$(cat "$W/minipanel.pid")" 2>/dev/null || true
+            rm -f "$W/minipanel.pid"
+            alive "$W/watchdog.pid" && kill "$(cat "$W/watchdog.pid")" 2>/dev/null || true
+            rm -f "$W/watchdog.pid"
+            framework_start
+            userstore_check freeze
+            t "daemon: frozen & returned to kindle bookshelf"
+            exit 0
+        fi
+        t "daemon: freeze failed, falling back to full stop"
+    fi
+
+    exec >>/tmp/zdroid-kpw4-stop.log 2>&1
+    ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1
+    exit 0
+}
+
+do_stop() {
+    t "daemon: full stop requested"
+    exec 3>&- 2>/dev/null || true
+    exec >>/tmp/zdroid-kpw4-stop.log 2>&1
+    ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1
+    exit 0
+}
+
+do_restart() {
+    t "daemon: restart requested"
+    touch "$W/restarting"
+    exec 3>&- 2>/dev/null || true
+    exec >>/tmp/zdroid-kpw4-stop.log 2>&1
+    ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1
+    ZD="$ZD" sh "$ZD/runtime/zdroid-start.sh" </dev/null >/dev/null 2>&1 &
+    exit 0
+}
+
+# --- 4. 积极 Wi-Fi 省电（阅读无大流量时强制开启 wlan0 power_save）---
+wifi_powersave_tick() {
+    [ "${AUTOWIFI_PS:-1}" = 1 ] || return 0
+    [ -d /sys/class/net/wlan0 ] || return 0
+    read -r _now _ < /proc/uptime 2>/dev/null; _now=${_now%%.*}
+    read -r _rx < /sys/class/net/wlan0/statistics/rx_bytes 2>/dev/null || _rx=0
+    read -r _tx < /sys/class/net/wlan0/statistics/tx_bytes 2>/dev/null || _tx=0
+    _tot=$((_rx + _tx))
+    _pt=0; _pb=$_tot
+    [ -r "$W/wifi.stat" ] && read -r _pt _pb _ < "$W/wifi.stat"
+    echo "$_now $_tot" > "$W/wifi.stat"
+    _dt=$((_now - _pt))
+    [ "$_dt" -gt 0 ] || return 0
+    _bps=$(( (_tot - _pb) / _dt ))
+
+    if [ "$_bps" -lt 4096 ]; then
+        if command -v iw >/dev/null 2>&1; then
+            iw dev wlan0 set power_save on 2>/dev/null || true
+        else
+            iwconfig wlan0 power on 2>/dev/null || true
+        fi
+        # 可选：离线看已缓存书籍时空闲 N 分钟自动关闭 Wi-Fi 射频
+        if [ "${WIFI_IDLE_OFF_MIN:-0}" -gt 0 ] 2>/dev/null && [ "$(wifi_state)" = 1 ]; then
+            [ -f "$W/wifi.idle0" ] || echo "$_now" > "$W/wifi.idle0"
+            _i0=$(cat "$W/wifi.idle0" 2>/dev/null || echo "$_now")
+            if [ $((_now - _i0)) -ge $((WIFI_IDLE_OFF_MIN * 60)) ]; then
+                wifi_set 0
+                rm -f "$W/wifi.idle0"
+                t "wifi: idle ${WIFI_IDLE_OFF_MIN}m -> turned off for battery"
+            fi
+        fi
+    else
+        rm -f "$W/wifi.idle0"
+    fi
+}
+
+# --- 5. vdmemd 启动与宿主进程 OOM 保护 ---
+vdmemd_start() {
+    [ -x "$ZD/bin/vdmemd" ] && ! alive "$W/vdmemd.pid" || return 0
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    ( cd / && exec env VDMEMD_FREEZE=1 VDMEMD_PARASITE=1 \
+        VDMEMD_EXCLUDE="$_pkg" IDLE_FREEZE_EXCLUDE="$_pkg" \
+        "$ZD/bin/vdmemd" -w "$W" -x "$X" --touch-ts "$X/touch_ts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
+    echo $! > "$W/vdmemd.pid"
+}
+
+host_oom_protect() {
+    for _n in cmd watchdog sleep input epd vdkaf shutw vdmemd dedup; do
+        _p=$(cat "$W/$_n.pid" 2>/dev/null)
+        [ -n "$_p" ] && [ -w "/proc/$_p/oom_score_adj" ] && echo -800 > "/proc/$_p/oom_score_adj" 2>/dev/null || true
+    done
+}
+
+# --- 6. 命令 FIFO 监听（兼容 MiniPanelActivity 与 zdroid-action.sh）---
+cmd_listen() {
+    _fifo="$X/ctl/cmd"
+    rm -f "$_fifo"
+    mkfifo -m 666 "$_fifo" || return 1
+    exec 3<>"$_fifo"
+    while read -r _line <&3; do
+        _c=${_line%% *}
+        case "$_line" in *" "*) _a=${_line#* } ;; *) _a= ;; esac
+        case "$_c" in
+            exit)   do_exit ;;
+            stop)   do_stop ;;
+            restart) do_restart ;;
+            clear)  epd_send FULL || true ;;
+            invert)
+                _nv=1; [ "${KFB_INVERT:-0}" = 1 ] && _nv=0
+                echo "KFB_INVERT=$_nv" > "$X/ctl/settings.new"
+                settings_apply_live ;;
+            status) ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
+            apply)  settings_apply_live ;;
+            light)
+                case "$_a" in [0-9]*)
+                    zd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto 0 2>/dev/null || true
+                    zd_timeout 5 lipc-set-prop -i com.lab126.powerd flIntensity "$_a" 2>/dev/null || true ;;
+                esac ;;
+            wifi)
+                case "$_a" in 0|1) wifi_set "$_a"; status_write ;; esac ;;
+            panel)
+                if [ "${NATIVE_PANEL:-1}" = 1 ] && [ -x "$ZD/bin/vdminipanel" ] && ! alive "$W/minipanel.pid"; then
+                    ( status_write
+                      _np_touch=$(awk '/^N: Name="veradroid-touch"/{m=1;next} /^$/{m=0} m && /^H: Handlers=/{for(i=1;i<=NF;i++) if(match($i, /event[0-9]+$/)){print "/dev/input/" substr($i, RSTART); exit}}' /proc/bus/input/devices 2>/dev/null)
+                      if [ -n "$_np_touch" ] && [ -c "$_np_touch" ]; then
+                          _had_sl=0; [ -f "$X/ctl/sleep" ] && _had_sl=1
+                          touch "$X/ctl/sleep" 2>/dev/null
+                          "$ZD/bin/vdminipanel" panel --touch "$_np_touch" --require-grab --cmd-fifo "$X/ctl/cmd" --timeout 15 >>"$W/minipanel.log" 2>&1 || true
+                          rm -f "$W/minipanel.pid"
+                          if [ ! -d "$W/exiting" ]; then
+                              [ "$_had_sl" = 0 ] && rm -f "$X/ctl/sleep" 2>/dev/null
+                              [ ! -f "$X/ctl/sleep" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && epd_send FULL || true
+                          fi
+                      else
+                          echo "[$(date +%T)] panel: veradroid-touch not found" >>"$W/minipanel.log"
+                          rm -f "$W/minipanel.pid"
+                      fi ) </dev/null >/dev/null 2>&1 3>&- &
+                    echo $! > "$W/minipanel.pid"
+                fi ;;
+            full)
+                epd_send FULL || true ;;
+            fl_up|fl_down)
+                _fl_p=com.lab126.powerd
+                _fl_c=$(zd_timeout 5 lipc-get-prop "$_fl_p" flIntensity 2>/dev/null || echo 0)
+                _fl_m=$(zd_timeout 5 lipc-get-prop "$_fl_p" flMaxIntensity 2>/dev/null || echo 24)
+                [ "$_c" = fl_up ] && _fl_n=$((_fl_c + 2)) || _fl_n=$((_fl_c - 2))
+                [ "$_fl_n" -lt 0 ] && _fl_n=0; [ "$_fl_n" -gt "$_fl_m" ] && _fl_n=$_fl_m
+                zd_timeout 5 lipc-set-prop -i "$_fl_p" flAuto 0 2>/dev/null || true
+                zd_timeout 5 lipc-set-prop -i "$_fl_p" flIntensity "$_fl_n" 2>/dev/null || true ;;
+            mode_fast)
+                printf 'KFB_SMOOTH=4\nKFB_MODE=2\nKFB_HOLD=0\nKFB_SETTLE=15\n' > "$X/ctl/settings.new"
+                settings_apply_live ;;
+            mode_clear)
+                printf 'KFB_SMOOTH=0\nKFB_MODE=0\nKFB_HOLD=0\nKFB_SETTLE=18\n' > "$X/ctl/settings.new"
+                settings_apply_live ;;
+            panel_android)
+                # 兜底：若点了 vdminipanel 底部 Full Panel，则切换夜间反色并整屏刷新
+                _nv=1; [ "${KFB_INVERT:-0}" = 1 ] && _nv=0
+                echo "KFB_INVERT=$_nv" > "$X/ctl/settings.new"
+                settings_apply_live ;;
+            mini-clean-cache)
+                ( _mb=$(weread_clean_cache)
+                  printf 'OK|%s\n' "$_mb" > "$X/ctl/mini-clean.result.tmp" && chmod 644 "$X/ctl/mini-clean.result.tmp" \
+                      && mv -f "$X/ctl/mini-clean.result.tmp" "$X/ctl/mini-clean.result" ) </dev/null >/dev/null 2>&1 3>&- & ;;
+            aot)
+                ( ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
+        esac
+    done
+}
+
+# --- 7. 超轻看门狗（60s 周期，彻底移除 dumpsys window 与高频 fork）---
+watchdog_loop() {
+    _p=$(cat "$W/pid" 2>/dev/null)
+    _lmk_t=0
+    _tick=0
+    while :; do
+        if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
+            sleep 90
+        else
+            sleep "${WD_INTERVAL:-60}"
+        fi
+        [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || {
+            t "watchdog: container init exited, running stop"
+            do_stop
+            break
+        }
+        _tick=$((_tick + 1))
+        { [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; } && continue
+
+        # 日志截断（防止 /dev/shm tmpfs 膨胀）
+        for _lf in "$W/epd.log" "$W/input.log"; do
+            [ -f "$_lf" ] && [ "$(wc -c < "$_lf" 2>/dev/null || echo 0)" -gt 131072 ] \
+                && tail -c 65536 "$_lf" > "$_lf.t" 2>/dev/null && cat "$_lf.t" > "$_lf" && rm -f "$_lf.t"
+        done
+
+        # 保活关键宿主守护
+        alive "$W/cmd.pid" || { cmd_listen & echo $! > "$W/cmd.pid"; }
+        alive "$W/epd.pid" || { t "watchdog: epd died, restarting"; display_start; epd_send REDRAW || true; }
+        alive "$W/sleep.pid" || { sleep_watch & echo $! > "$W/sleep.pid"; }
+        alive "$W/dedup.pid" || kpw4_dedup_start
+        if [ -x "$ZD/bin/vdmemd" ] && [ -f "$W/vdmemd.pid" ] && ! alive "$W/vdmemd.pid" && [ ! -f "$W/restarting" ]; then
+            # 兜底解冻任何被 vdmemd SIGSTOP 的残留 T 态容器进程，再按上限重启 vdmemd
+            for _cp in $(container_pids); do
+                [ "$(awk '/^State:/ {print $2}' "/proc/$_cp/status" 2>/dev/null)" = T ] && kill -CONT "$_cp" 2>/dev/null || true
+            done
+            _vr=$(cat "$W/vdmemd.restarts" 2>/dev/null || echo 0)
+            if [ "${_vr:-0}" -lt 5 ] 2>/dev/null; then
+                echo $((_vr + 1)) > "$W/vdmemd.restarts"
+                t "watchdog: vdmemd died, thawed stopped apps and restarting ($((_vr + 1))/5)"
+                vdmemd_start
+            fi
+        fi
+        [ $((_tick % 3)) -eq 1 ] && { host_oom_protect; pm_pending_guard; }
+
+        [ -f "$W/booted" ] || continue
+
+        # 微信读书进程保护（不调用 dumpsys，零锁 WMS）
+        if pidof "${WEREAD_PKG:-com.tencent.weread.eink}" >/dev/null 2>&1; then
+            weread_protect
+        fi
+
+        # 每 5 分钟静默补发一次 lmkd 阈值（防 system_server 写回原厂表）
+        read -r _now _ < /proc/uptime 2>/dev/null; _now=${_now%%.*}
+        if [ $((_now - _lmk_t)) -ge 300 ]; then
+            _lmk_t=$_now
+            kpw4_lmkd_tune quiet
+        fi
+
+        # 积极 Wi-Fi 省电
+        wifi_powersave_tick
+
+        # 充电且空闲时自动触发一次微信读书热点 AOT（成功或 24h 内已编过才写 aot.done，推迟时下轮自动重试）
+        if [ "${AOT_ON_CHARGE:-1}" = 1 ] && [ ! -f "$W/aot.done" ] && ! alive "$W/aot.pid"; then
+            if [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -cd '0-9')" = 1 ]; then
+                ( ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" auto ) </dev/null >>"$LOG" 2>&1 &
+            fi
+        fi
+    done
+}

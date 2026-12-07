@@ -1,0 +1,134 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 手势动作分发（由 veradroid-input 回调）
+# 支持动作：panel / clear / invert / light (+|-) / tl / tr / bl / br / poke
+ZD=${ZD:-$(cd "$(dirname "$0")/.." && pwd)}
+W=/dev/shm/zdroid-kpw4
+X=$W/kfb
+SYS=/mnt/base-us/system/zdroid-kpw4
+AL=/dev/shm/zdroid-kpw4-actions.log
+
+if [ "$1" != poke ]; then
+    [ -f "$AL" ] && [ "$(wc -c < "$AL" 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 "$AL" > "$AL.tmp" 2>/dev/null && mv -f "$AL.tmp" "$AL"; }
+    echo "[$(date +%T)] action $1 $2" >> "$AL"
+fi
+
+[ -f "$ZD/config/zdroid.conf" ] && . "$ZD/config/zdroid.conf"
+[ -f "$SYS/user.conf" ] && . "$SYS/user.conf"
+
+send_cmd() {
+    _p=$(cat "$W/cmd.pid" 2>/dev/null)
+    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || return 0
+    ( printf '\n%s\n' "$1" > "$X/ctl/cmd" ) </dev/null >/dev/null 2>&1 &
+}
+
+fifo_put() {
+    ( printf '%s\n' "$1" > "$X/epd.fifo" ) & _fp=$!
+    ( sleep 3; kill "$_fp" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+}
+
+POS=t
+badge() { # ms pos icon text
+    _p=$(cat "$W/epd.pid" 2>/dev/null)
+    [ -p "$X/epd.fifo" ] && [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || return 0
+    fifo_put "BADGE $1 $2 $3 $4"
+}
+hint() {
+    [ "${GESTURE_HINT:-all}" = all ] && badge 800 "$POS" "$1" "$2"
+    return 0
+}
+
+# 可靠返回 Kindle：命令监听 8 秒未响应时，拉起独立进程走 zdroid-start.sh --exit
+exit_send() {
+    rm -f "$W/exit.ack"
+    send_cmd exit
+    (
+        _i=0
+        while [ "$_i" -lt 16 ]; do
+            usleep 500000 2>/dev/null || sleep 1
+            [ -e "$W/exit.ack" ] || [ -f "$W/frozen" ] && exit 0
+            _i=$((_i + 1))
+        done
+        _p=$(cat "$W/pid" 2>/dev/null)
+        [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || exit 0
+        echo "[$(date +%T)] exit fallback: zdroid-start.sh --exit" >> "$AL"
+        cd / && exec setsid sh "$ZD/runtime/zdroid-start.sh" --exit
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+frontlight_step() { # + | -
+    _p=com.lab126.powerd
+    _cur=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
+    _max=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null)
+    [ -n "$_cur" ] && [ -n "$_max" ] || return 0
+    [ "$1" = "+" ] && _n=$((_cur + 2)) || _n=$((_cur - 2))
+    [ "$(lipc-get-prop "$_p" flAuto 2>/dev/null)" = 1 ] && lipc-set-prop -i "$_p" flAuto 0 2>/dev/null || true
+    [ "$_n" -lt 0 ] && _n=0
+    [ "$_n" -gt "$_max" ] && _n=$_max
+    lipc-set-prop -i "$_p" flIntensity "$_n" 2>/dev/null || true
+    hint light "LIGHT|亮度 $_n"
+}
+
+frontlight_toggle() {
+    _p=com.lab126.powerd
+    _cur=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
+    case "$_cur" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$_cur" -gt 0 ]; then
+        echo "$_cur" > "$W/fl.saved"
+        lipc-set-prop -i "$_p" flIntensity 0 2>/dev/null || true
+        hint light "LIGHT|前光 关"
+    else
+        _n=$(cat "$W/fl.saved" 2>/dev/null)
+        case "$_n" in ''|*[!0-9]*|0) _max=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null); _n=$(( ${_max:-24} / 2 )) ;; esac
+        lipc-set-prop -i "$_p" flIntensity "$_n" 2>/dev/null || true
+        hint light "LIGHT|前光 开"
+    fi
+}
+
+run_action() {
+    case "$1" in
+        ''|none) ;;
+        panel)
+            [ "${NATIVE_PANEL:-1}" = 1 ] || hint panel "PANEL|控制面板"
+            send_cmd panel ;;
+        clear|refresh)
+            hint clear "REFRESH|清残影"
+            _p=$(cat "$W/epd.pid" 2>/dev/null)
+            [ -p "$X/epd.fifo" ] && [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && fifo_put FULL ;;
+        invert)
+            hint invert "INVERT|夜间反色"
+            send_cmd invert ;;
+        kindle|return)
+            hint kindle "KINDLE|回 Kindle"
+            exit_send ;;
+        stop)
+            hint power "STOP|彻底关闭"
+            send_cmd stop ;;
+        restart)
+            hint restart "RESTART|重启容器"
+            send_cmd restart ;;
+        frontlight)
+            frontlight_toggle ;;
+        sleep)
+            lipc-set-prop -i com.lab126.powerd powerButton 1 2>/dev/null || powerd_test -p >/dev/null 2>&1 || true ;;
+        wifi)
+            _w=$(lipc-hash-prop com.lab126.cmd disableInterfaces </dev/null 2>/dev/null | sed -n 's/^[[:space:]]*wifi = (\([0-9]*\)).*/\1/p' | head -n 1)
+            case "$_w" in 0) _w=1 ;; 1) _w=0 ;; *) _w=$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null) ;; esac
+            [ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && _w=0
+            if [ "$_w" = 1 ]; then hint wifi "WI-FI|Wi-Fi 关"; send_cmd "wifi 0"; else hint wifi "WI-FI|Wi-Fi 开"; send_cmd "wifi 1"; fi ;;
+    esac
+}
+
+case "$1" in
+    panel)  POS=t;  run_action panel ;;
+    clear)  POS=t;  run_action clear ;;
+    invert) POS=t;  run_action invert ;;
+    light)  POS=l;  frontlight_step "$2" ;;
+    tl)     POS=tl; run_action "${G_TL:-none}" ;;
+    tr)     POS=tr; run_action "${G_TR:-clear}" ;;
+    bl)     POS=bl; run_action "${G_BL:-kindle}" ;;
+    br)     POS=br; run_action "${G_BR:-stop}" ;;
+    poke)
+        touch "$W/lastinput" 2>/dev/null || true
+        lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true ;;
+esac

@@ -1,0 +1,38 @@
+# ZDroid KPW4 Standalone Assets Manifest
+# Generated: 2026-12-07 14:25:43 +0800
+#
+# Sources:
+#   - assets/bin/*  : veradroid-mini-legacy-0.1.0.tar.gz (build 0.4.32, 2026-12-07)
+#   - assets/kmod/* : veradroid-mini-legacy-0.1.0.tar.gz (KPW4 4.1.15-lab126 sets only: pw4-5151/5161001/5171003/5181 + extra zram.ko)
+#   - assets/rootfs/kpw4-rootfs.tar.gz : VeraDroid-Offline-Legacy.zip -> veradroid-legacy-0.9.5.tar.gz (Cortex-A9 512MB ext4, ro.vd.oec=2)
+
+84216ec3b389256a16a3994c264a3ee0ad0d8e30471f20f13f1e643bc7e13621  bin/fbink
+ee42fd4e075bed7e9def015ed7f44ebb2a60d0cbde8a79a4f4766543987a7d0a  bin/hwcomposer.kindle.so
+e74268b72535db261a41444925b3c055352f1192085e588918f6fa941ca8836e  bin/libvdshim.so
+252906b65916c883fdce1a774eb9ac4209fa57a6c634c7167e25b9e1f72b63c9  bin/netd-hostnet
+0e60a5a8e8f2a19ab824d23928d9d89e9beee98209275514e5ac414287f59144  bin/pivot_init
+5f855976ca61019307428691ce4c6e418f17f8d26ffb150764216d15ad1ddd9b  bin/vdkaf
+27ac70222b1cb3905275af20af0bf9c9326c7dd1eecc9f67f9054af474223a36  bin/vdkaf-sf
+8ab0ffbfc2b731485715b8a317a2d0c91a4f331d7ba2ac6a0901e4005ba4b02d  bin/vdlmk
+db95ab881d4524abd5a156af7b4fdecba34036cbec9bdae340d84ccacdf548e0  bin/vdloopdio
+685f951d966bdfcab7dae83398cd6e6aba5446da13d00dc4aeade9d46671c90a  bin/vdmemd
+492956662ec4a53dad13edd459de999d8d2d13d02700b682bc66ce078799f1fa  bin/vdminipanel
+10bbb36d045269a1cb91e13696a1178566a219a964a726f798a44b8f6ad9ada6  bin/vdnocap
+fdeb2f91865b6e121f2334c5660010d042bb3c04687beeb0d0c6a7fbb68e06b9  bin/vdshutwatch
+fd2708d193d0070031e6a61f176e1c25288e2b75a99016d6c45baf894139cd05  bin/veradroid-epd
+182535f473964719cf1fdba4c856c1a94bff14e8310ff6c718d711c5e5010003  bin/veradroid-input
+ee7d7087af1be026fbdaaf31d9e7656e6efb1a4108c02e0fb42fccfc057681ec  kmod/4.1.15-lab126/pw4-5151/binder.ko
+2f318a6d069398619fa4ee87cd7b8ff5829798b212c40e8834f8ffe7378636fd  kmod/4.1.15-lab126/pw4-5151/uinput.ko
+1201a5928cab6315e4b31fbdc6fbf00f1f5480df8b587dd16c2caf054f823556  kmod/4.1.15-lab126/pw4-5151/uname-v
+41570c74584396b7fc6d967f0fb03fbb563ff5090ceb811a3e786c2a2e20b6a6  kmod/4.1.15-lab126/pw4-5161001/binder.ko
+ca724746fd0713921156dff2633d34bc75ef72cb764d096e5f1fbf11f435d67d  kmod/4.1.15-lab126/pw4-5161001/uinput.ko
+09203a1c5a7e1954bfb9338e788d25d0a365691cbfe57db5b5e6c3dc25a5b70e  kmod/4.1.15-lab126/pw4-5161001/uname-v
+de6106e74f6fc3c8672052588b22c6b875aac0d58eaaa07430b7e5c924223be2  kmod/4.1.15-lab126/pw4-5171003/binder.ko
+3caaebf46475c33b6aacb520965718ee12e87708f961efec1155413b43c86f0a  kmod/4.1.15-lab126/pw4-5171003/uinput.ko
+56423922dcbbcd07cdffe93fa452c00d5fa7e6ede9db9c9173aa9bdaa7a01a6e  kmod/4.1.15-lab126/pw4-5171003/uname-v
+5b752722018137b250c2677f419dff7bb8340ae47c63a5c29101a8c8b05ad324  kmod/4.1.15-lab126/pw4-5181/binder.ko
+d743e0c9f7cf2e76594f4623b79cf8950b476dc87e48fb9f6304dc0fe06fd7c1  kmod/4.1.15-lab126/pw4-5181/uinput.ko
+a5893bff98e57f0e0682671518f8422bd19e80d34b06e69813f8b79b07ddc9bc  kmod/4.1.15-lab126/pw4-5181/uname-v
+02abf1d0a19aacb73dc4e43f3035b0560d26fc9711d43b6b6864254545a49ce0  kmod/extra/4.1.15-lab126/pw4-5151/versions.txt
+dca21c0d6f00c980073bef3d6eb5e5921b84ef690ab6144cfec3744496eebb57  kmod/extra/4.1.15-lab126/pw4-5151/zram.ko
+4e2f3fa2cfaf6d8564b8dddf5511d2ed7a16f31749187fddf8d3e11f6cc6ba1b  rootfs/kpw4-rootfs.tar.gz

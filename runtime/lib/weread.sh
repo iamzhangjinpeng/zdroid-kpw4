@@ -1,0 +1,357 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 微信读书 (1.9.7 / 2.1.2) 专属优化、瘦身、保活与自动安装
+
+WEREAD_TMPFS_SPECS="files/xlog:8m files/tlog:2m files/bugly:2m files/beacon:2m files/mars:2m code_cache:2m"
+
+# 屏蔽微信读书 RDelivery / RConfig 热更新域名（不影响书架/正文/登录同步）
+weread_hosts_prepare() {
+    _hs="$R/system/etc/hosts"
+    [ -f "$_hs" ] || return 0
+    cp "$_hs" "$W/hosts" 2>/dev/null || return 0
+    for _d in rdelivery.qq.com p.rdelivery.qq.com t.rdelivery.qq.com content.rconfig.qq.com t.rconfig.qq.com; do
+        grep -q "[[:space:]]$_d\$" "$W/hosts" 2>/dev/null || echo "0.0.0.0 $_d" >> "$W/hosts"
+    done
+    chmod 644 "$W/hosts" 2>/dev/null || true
+}
+
+# 容器内把高频日志目录挂到 tmpfs，消除翻页时的 eMMC 写阻塞
+weread_mount_tmpfs_in_ns() { # target_data_dir
+    _root=$1
+    [ -d "$_root" ] && [ ! -L "$_root" ] || return 0
+    _ug=$(stat -c '%u:%g' "$_root" 2>/dev/null)
+    _u=${_ug%%:*}; _g=${_ug#*:}
+    case "$_u:$_g" in [0-9]*:[0-9]*) ;; *) return 0 ;; esac
+    mkdir -p "$_root/files/xlog" 2>/dev/null || true
+    chown "$_u:$_g" "$_root/files" "$_root/files/xlog" 2>/dev/null || true
+    chmod 0700 "$_root/files" "$_root/files/xlog" 2>/dev/null || true
+    for _spec in $WEREAD_TMPFS_SPECS; do
+        _rel=${_spec%%:*}; _sz=${_spec#*:}
+        _d="$_root/$_rel"
+        [ -d "$_d" ] && [ ! -L "$_d" ] || continue
+        grep -q " $_d tmpfs " /proc/mounts 2>/dev/null && continue
+        mount -t tmpfs -o "size=$_sz,mode=0700,uid=$_u,gid=$_g" tmpfs "$_d" 2>/dev/null || true
+    done
+}
+
+# 宿主侧为微信读书卸载残留 tmpfs（stop 时调用）
+weread_umount_tmpfs() {
+    awk -v pkg="${WEREAD_PKG:-com.tencent.weread.eink}" '
+        $3 == "tmpfs" && index($2, pkg "/") > 0 { print length($2), $2 }
+    ' /proc/mounts | sort -rn | while read -r _ _m; do
+        umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null || true
+    done
+}
+
+# 保护微信读书主进程（vdkeep memory cgroup + oom_score_adj=-500 + nice=-5）
+weread_protect() {
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _pids=$(pidof "$_pkg" 2>/dev/null)
+    [ -n "$_pids" ] || return 0
+    _cg=/sys/fs/cgroup/memory/vdkeep
+    if [ -f /sys/fs/cgroup/memory/memory.swappiness ] && [ ! -d "$_cg" ]; then
+        mkdir "$_cg" 2>/dev/null && {
+            echo 0 > "$_cg/memory.swappiness" 2>/dev/null || true
+            echo 1 > "$_cg/memory.move_charge_at_immigrate" 2>/dev/null || true
+        }
+    fi
+    for _pid in $_pids; do
+        [ -d "$_cg" ] && { grep -qx "$_pid" "$_cg/cgroup.procs" 2>/dev/null || echo "$_pid" > "$_cg/cgroup.procs" 2>/dev/null || true; }
+        [ -w "/proc/$_pid/oom_score_adj" ] && echo -500 > "/proc/$_pid/oom_score_adj" 2>/dev/null || true
+        renice -n -5 -p "$_pid" >/dev/null 2>&1 || renice -5 "$_pid" >/dev/null 2>&1 || true
+    done
+}
+
+# 禁用微信读书 1.9.7 / 2.1.2 无用推送、热更、内存监控与 512MB 易 ANR 的 :seg 分词子进程
+# 通过 stdin 传类名给容器内 service call package 86（避免嵌套引号展开失效），并核验成功条数
+weread_slim_components() {
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    grep -q "^$_pkg " "$SYS/data/system/packages.list" 2>/dev/null || return 0
+    _vc=$(sed -n "s#.*<package name=\"$_pkg\" .* version=\"\([0-9]*\)\".*#\1#p" "$SYS/data/system/packages.xml" 2>/dev/null | head -n 1)
+    [ -n "$_vc" ] && [ "$(cat "$SYS/data/.zd-slim-vc2" 2>/dev/null)" = "$_vc" ] && return 0
+
+    _pref=$(zd_in) || return 0
+    _ok=$(
+        zd_art_stack
+        printf '%s\n' \
+            com.tencent.weread.reader.segment.aidl.SegmentService \
+            com.tencent.rmonitor.natmem.NatMemReceiver \
+            com.tencent.android.tpush.service.XGVipPushService \
+            com.tencent.android.tpush.XGPushReceiver \
+            com.tencent.android.tpush.rpc.XGRemoteService \
+            com.tencent.tinker.lib.service.TinkerPatchService \
+            com.tencent.tinker.lib.service.TinkerPatchForeService \
+            com.tencent.tinker.lib.service.DefaultTinkerResultService \
+            com.tencent.rfix.lib.engine.TinkerResultService \
+            com.xiaomi.push.service.XMPushService \
+            com.xiaomi.push.service.XMJobService \
+            com.xiaomi.push.service.receivers.PingReceiver \
+            com.huawei.hms.support.api.push.service.HmsMsgService \
+        | zd_timeout 60 $_pref /system/bin/sh -c '
+            export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system
+            p=$1; ok=0; seg=0
+            while read -r c; do
+                [ -n "$c" ] || continue
+                r=$(service call package 86 i32 1 s16 "$p" s16 "$c" i32 2 i32 1 i32 0 2>&1)
+                case "$r" in
+                    *"00000000"*)
+                        ok=$((ok + 1))
+                        case "$c" in *SegmentService) seg=1 ;; esac ;;
+                esac
+            done
+            echo "$ok:$seg"
+        ' _ "$_pkg" 2>/dev/null | tail -n 1
+    )
+    _cnt=${_ok%%:*}; _seg=${_ok#*:}
+    if [ "${_cnt:-0}" -gt 0 ] 2>/dev/null; then
+        [ -n "$_vc" ] && echo "$_vc" > "$SYS/data/.zd-slim-vc2" 2>/dev/null || true
+    fi
+    t "weread: slim disabled ${_cnt:-0} component(s), SegmentService=${_seg:-0} (vc=${_vc:-?})"
+}
+
+# 清理安全缓存目录（绝不碰 databases / shared_prefs / 已下载书籍）
+weread_clean_cache() {
+    _base="$SYS/data/data/${WEREAD_PKG:-com.tencent.weread.eink}"
+    _cache="$_base/cache"
+    [ -d "$_cache" ] && [ ! -L "$_cache" ] || { echo 0; return 0; }
+    _before=$(du -sk "$_cache" 2>/dev/null | awk '{print $1}')
+    for _d in "$_cache"/image_cache "$_cache"/http_cache "$_cache"/okhttp* "$_cache"/fresco* "$_cache"/glide*; do
+        [ -d "$_d" ] && [ ! -L "$_d" ] && rm -rf "$_d"/* 2>/dev/null || true
+    done
+    _after=$(du -sk "$_cache" 2>/dev/null | awk '{print $1}')
+    _diff=$(( (${_before:-0} - ${_after:-0}) / 1024 ))
+    [ "$_diff" -lt 0 ] && _diff=0
+    echo "$_diff"
+}
+
+# 扫描 /mnt/us/zdroid-apks/*.apk 自动安装或升降级覆盖（支持 2.1.2 <-> 1.9.7 无缝切换，同名去重）
+weread_install_pending_apks() {
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    for _dir in "$SYS/preinstall" /mnt/us/zdroid-apks /mnt/base-us/zdroid-apks; do
+        [ -d "$_dir" ] && [ ! -L "$_dir" ] || continue
+        for _apk in "$_dir"/*.apk; do
+            [ -f "$_apk" ] || continue
+            _bn=$(basename "$_apk")
+            t "weread: installing $_bn"
+            zd_splash "正在安装 $_bn …" 34
+            adb_sh_t 15 'setprop pm.dexopt.install verify-at-runtime' >/dev/null 2>&1 || true
+            cp -f "$_apk" "$SYS/data/local/tmp/zdinst.apk" || continue
+            echo "$$" > "$W/installing"
+            _res=$(adb_sh_t 300 'pm install -r -d -g /data/local/tmp/zdinst.apk' 2>&1 || true)
+            case "$_res" in
+                *INSTALL_FAILED_VERSION_DOWNGRADE*|*INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
+                    t "weread: version downgrade/signature change, replacing $_pkg"
+                    adb_sh_t 60 "pm uninstall $_pkg" >/dev/null 2>&1 || true
+                    _res=$(adb_sh_t 300 'pm install -r -g /data/local/tmp/zdinst.apk' 2>&1 || true) ;;
+            esac
+            rm -f "$W/installing" "$SYS/data/local/tmp/zdinst.apk"
+            case "$_res" in
+                *Success*)
+                    t "weread: installed $_bn OK"
+                    rm -f "$SYS/preinstall/$_bn" "/mnt/us/zdroid-apks/$_bn" "/mnt/base-us/zdroid-apks/$_bn" \
+                          "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" 2>/dev/null || true ;;
+                *)
+                    t "weread: install $_bn FAILED: $(printf '%s' "$_res" | tr '\r\n' ' ' | cut -c1-160)"
+                    mv -f "$_apk" "$_apk.failed" 2>/dev/null || true ;;
+            esac
+        done
+    done
+}
+
+# 避开每分钟 :45-:59 秒段，为冷启动争取完整 60+ 秒窗口防 TIME_TICK 10s ANR
+weread_wait_tick_window() {
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    pidof "$_pkg" >/dev/null 2>&1 && return 0
+    _sec=$(date +%S 2>/dev/null || echo 0)
+    _sec=${_sec#0}
+    if [ "${_sec:-0}" -ge 45 ] 2>/dev/null; then
+        _wait=$((62 - _sec))
+        t "weread: waiting ${_wait}s past :00 TIME_TICK before cold launch"
+        sleep "$_wait"
+    fi
+}
+
+# 可靠拉起微信读书主界面
+weread_launch() {
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    weread_wait_tick_window
+    _act=$(adb_sh_t 15 "cmd package resolve-activity --brief $_pkg 2>/dev/null | tail -n 1" 2>/dev/null | tr -d '\r\n')
+    case "$_act" in
+        */*)
+            _lout=$(adb_sh_t 30 "am start -f 0x10200000 -n $_act" 2>&1 | tr '\r\n' ' ' | cut -c1-120)
+            t "weread: am start $_act -> $_lout" ;;
+        *)
+            _lout=$(adb_sh_t 30 "monkey -p $_pkg -c android.intent.category.LAUNCHER 1" 2>&1 | tr '\r\n' ' ' | cut -c1-120)
+            t "weread: monkey $_pkg -> $_lout" ;;
+    esac
+}
+
+# Android boot_completed 后的首次初始化 + 拉起微信读书
+weread_after_boot() {
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    _p0=$(cat "$W/pid" 2>/dev/null)
+
+    # 等待 Android 启动完成（最多 10 分钟）
+    while :; do
+        _p=$(cat "$W/pid" 2>/dev/null)
+        [ -n "$_p" ] && [ "$_p" = "$_p0" ] && kill -0 "$_p" 2>/dev/null || return 0
+        [ "$(adb_sh_t 10 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" = 1 ] && break
+        _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+        [ $((_now - _t0)) -ge 600 ] && { t "after_boot: timeout waiting for boot_completed"; kpw4_cpu_restore; return 0; }
+        sleep 2
+    done
+
+    t "after_boot: sys.boot_completed=1"
+    cut -d. -f1 /proc/uptime > "$W/booted"
+
+    # 一次性系统设置（跳过开机向导、关闭错误弹窗、动画归零、禁用无用包、启用 VeraIME）
+    if [ ! -f "$SYS/data/.zd-init-done" ]; then
+        adb_sh_t 60 '
+            settings put global device_provisioned 1
+            settings put secure user_setup_complete 1
+            settings put secure install_non_market_apps 1
+            settings put global hide_error_dialogs 0
+            settings put global show_first_crash_dialog 0
+            settings put global show_restart_in_crash_dialog 0
+            settings put global window_animation_scale 0
+            settings put global transition_animation_scale 0
+            settings put global animator_duration_scale 0
+            settings put secure backup_enabled 0
+            settings put global wifi_scan_always_enabled 0
+            for p in android.ext.services com.android.providers.media com.android.printspooler com.android.managedprovisioning com.android.bookmarkprovider com.android.providers.calendar com.android.calendar com.android.sharedstoragebackup com.android.camera2 com.android.gallery3d; do
+                pm disable-user --user 0 "$p" >/dev/null 2>&1 || true
+            done
+        ' >/dev/null 2>&1 || true
+        if grep -q '^com.veradroid.ime ' "$SYS/data/system/packages.list" 2>/dev/null; then
+            adb_sh_t 20 "settings put secure enabled_input_methods 'com.veradroid.ime/.VeraImeService'; settings put secure default_input_method 'com.veradroid.ime/.VeraImeService'" >/dev/null 2>&1 || true
+        fi
+        : > "$SYS/data/.zd-init-done"
+    fi
+
+    # WebView 无 GPU 命令行配置
+    mkdir -p "$SYS/data/local/tmp"
+    if [ -f "$R/system/lib/libGLESv2_vdnull.so" ]; then
+        echo "webview --skip-gpu-data-loading --disable-accelerated-video-decode --disable-webrtc-hw-encoding --disable-webrtc-hw-decoding --disable-accelerated-2d-canvas --disable-webgl --disable-gpu-rasterization" > "$SYS/data/local/tmp/webview-command-line"
+    else
+        echo "webview --skip-gpu-data-loading --disable-gpu" > "$SYS/data/local/tmp/webview-command-line"
+    fi
+    chmod 644 "$SYS/data/local/tmp/webview-command-line"
+
+    # 每次开机不持久的系统调优：lmkd、后台进程上限、剪贴板解锁、允许 ANR 等待（不静默秒杀慢启动大 App）
+    kpw4_lmkd_tune
+    adb_sh_t 15 "settings put global hide_error_dialogs 0; service call activity 51 i32 ${PROC_LIMIT:-4}; service call trust 5; setprop pm.dexopt.install verify-at-runtime; setprop pm.dexopt.bg-dexopt verify-at-runtime" >/dev/null 2>&1 || true
+
+    # 隐藏/恢复 VeraHome 顶部状态栏（时间+电量悬浮条），避免每分钟时钟局部刷新并实现纯净全屏阅读
+    if [ "${HIDE_STATUSBAR:-1}" = 1 ]; then
+        adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 2 i32 1 i32 0; am stopservice com.veradroid.home/.StatusBarService' >/dev/null 2>&1 || true
+    else
+        adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 1 i32 1 i32 0' >/dev/null 2>&1 || true
+    fi
+
+    # 检查并安装预置/拖入的微信读书 APK
+    weread_install_pending_apks
+    kfb_home_chown
+
+    # 微信读书瘦身、首次离线预校验（消除 2.1.2 verify-at-runtime 首启 TIME_TICK ANR）与拉起
+    if grep -q "^$_pkg " "$SYS/data/system/packages.list" 2>/dev/null; then
+        weread_slim_components
+        # 若 base.odex 仍未优化（verify-at-runtime / unknown / none，含上次被后台 dex2oat 写坏的情况），
+        # 在拉起微信读书前先离线完成一次 interpret-only 预校验（仅一次，约 1–2 分钟），
+        # 避免 ART 把 25 个 DEX 全解压到内存导致 89% 内核换页 + TIME_TICK ANR！
+        _cur_oat=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/compiler-filter:/{print $2}')
+        _cur_pb=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/profile bytes:/{print $3}')
+        t "weread: current odex filter=${_cur_oat:-none} profile=${_cur_pb:-0}B"
+        case "${_cur_oat:-none}" in
+            speed-profile|speed|everything) ;;
+            interpret-only)
+                # 若已经积累 >= 4KB 热点档案，趁微信读书尚未启动（内存最充裕）一步离线升级到 speed-profile（自带硬链接原子回滚）
+                if [ "${_cur_pb:-0}" -ge 4096 ] 2>/dev/null; then
+                    t "weread: upgrading interpret-only -> speed-profile offline (profile=${_cur_pb}B)"
+                    zd_splash "正在将已记录的阅读热点编译为机器码…
+
+仅执行一次（约 1 分钟），请稍候" 32
+                    _vt0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+                    if ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile; then
+                        _vt1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+                        t "weread: offline speed-profile OK in $((_vt1 - _vt0))s"
+                    else
+                        t "weread: offline speed-profile incomplete, kept safe interpret-only"
+                    fi
+                fi ;;
+            *)
+                t "weread: pre-verifying $_pkg to interpret-only (was ${_cur_oat:-none})"
+                zd_splash "首次启动正在预优化微信读书…
+
+仅执行一次（约 1–2 分钟），请稍候" 32
+                : > "$X/aot.allow" 2>/dev/null || true
+                chmod 644 "$X/aot.allow" 2>/dev/null || true
+                _vt0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+                if adb_sh_t 360 "cmd package compile -m interpret-only -f $_pkg" >/dev/null 2>&1; then
+                    _vt1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+                    _after_oat=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/compiler-filter:/{print $2}')
+                    t "weread: interpret-only pre-verify OK in $((_vt1 - _vt0))s (now=${_after_oat:-?})"
+                else
+                    t "weread: interpret-only pre-verify skipped/timed out, continuing"
+                fi
+                rm -f "$X/aot.allow" ;;
+        esac
+
+        # 容器运行态补挂 tmpfs（首次安装完时目录刚建出来）
+        _wx_dir="/data/data/$_pkg"
+        if [ -d "$SYS$_wx_dir" ] && ! grep -q " $_wx_dir/files/xlog tmpfs " "/proc/$_p0/mounts" 2>/dev/null; then
+            _ug=$(stat -c '%u:%g' "$SYS$_wx_dir" 2>/dev/null)
+            _u=${_ug%%:*}; _g=${_ug#*:}
+            case "$_u:$_g" in [0-9]*:[0-9]*)
+                mkdir -p "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
+                chown "$_u:$_g" "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
+                chmod 0700 "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
+                adb_sh_t 10 "mount -t tmpfs -o size=8m,mode=0700,uid=$_u,gid=$_g tmpfs $_wx_dir/files/xlog" >/dev/null 2>&1 || true ;;
+            esac
+        fi
+
+        # 冷启动前先回收已启动的闲置辅助包，避免 am start 之后再起多个 ART 进程抢单核
+        _pre_stop=""
+        pidof com.android.defcontainer >/dev/null 2>&1 && _pre_stop="$_pre_stop am force-stop com.android.defcontainer;"
+        pidof com.veradroid.ime >/dev/null 2>&1 && _pre_stop="$_pre_stop am force-stop com.veradroid.ime;"
+        [ -n "$_pre_stop" ] && adb_sh_t 10 "$_pre_stop" >/dev/null 2>&1 || true
+
+        # 先完成 :45-:59 避让等待并发起微信读书启动，再撤掉开屏页，避免短暂露出 VeraHome 桌面
+        weread_wait_tick_window
+        weread_launch
+        rm -f "$W/splash.on" "$X/ctl/sleep"
+        epd_send FULL || true
+        sleep 2
+        weread_protect
+        t "after_boot: ready"
+
+        # 在 after_boot 自身进程内给微信读书冷启动留足 25 秒全速 996MHz（受 afterboot.pid 追踪，退出时可干净终止）
+        _si=0
+        while [ "$_si" -lt 5 ]; do
+            sleep 5
+            _p=$(cat "$W/pid" 2>/dev/null)
+            [ -n "$_p" ] && [ "$_p" = "$_p0" ] && kill -0 "$_p" 2>/dev/null || return 0
+            _si=$((_si + 1))
+        done
+        if [ ! -f "$W/frozen" ]; then
+            kpw4_cpu_restore
+            kpw4_cpu_tune_on
+            if [ ! -f "$W/saver_frozen" ]; then
+                weread_protect
+                # 微信读书稳定后再温和回收 VeraHome 内存（绝不 force-stop，避免 AMS 将其拉回前台）
+                if pidof com.veradroid.home >/dev/null 2>&1; then
+                    adb_sh_t 10 'am send-trim-memory com.veradroid.home COMPLETE' >/dev/null 2>&1 || true
+                fi
+            fi
+            t "after_boot: settled (cpu restored)"
+        fi
+        return 0
+    else
+        t "weread: $_pkg not installed; put APK in /mnt/us/zdroid-apks/ and restart"
+        rm -f "$W/splash.on" "$X/ctl/sleep"
+        epd_send FULL || true
+        kpw4_cpu_restore
+        kpw4_cpu_tune_on
+        zd_splash "请把微信读书 APK 放入 zdroid-apks/ 后重启" 32
+    fi
+    t "after_boot: ready"
+}

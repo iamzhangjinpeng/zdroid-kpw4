@@ -1,0 +1,171 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 本机性能与健康一键诊断工具（在 KPW4 上运行）
+# 用法：
+#   sh diag-kpw4.sh          在终端打印精简全景概览
+#   sh diag-kpw4.sh --dump   导出完整诊断报告到 /mnt/base-us/zdroid-kpw4/logs/diag-<时间>.txt（USB 可直看）
+ZD=${ZD:-/mnt/base-us/zdroid-kpw4}
+SYS=/mnt/base-us/system/zdroid-kpw4
+W=/dev/shm/zdroid-kpw4
+PKG=com.tencent.weread.eink
+
+DUMP=0
+[ "${1:-}" = "--dump" ] && DUMP=1
+
+dump_file() { # title path lines
+    echo "--- $1 ($2) ---"
+    if [ -r "$2" ]; then
+        tail -n "${3:-60}" "$2" 2>/dev/null || true
+    else
+        echo "  (not present)"
+    fi
+    echo
+}
+
+run_overview() {
+    echo "================ ZDroid KPW4 Diagnostics ================"
+    echo "Date:   $(date '+%F %T')"
+    echo "Kernel: $(uname -r) | $(uname -v)"
+    echo "Uptime: $(cat /proc/uptime 2>/dev/null)"
+    echo
+
+    echo "--- 1. Container & Daemons ---"
+    for _n in pid epd.pid input.pid cmd.pid sleep.pid watchdog.pid dedup.pid vdmemd.pid shutw.pid vdkaf.pid minipanel.pid; do
+        _p=$(cat "$W/$_n" 2>/dev/null || true)
+        if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+            printf "  %-14s ALIVE (pid=%s)\n" "$_n" "$_p"
+        else
+            printf "  %-14s -\n" "$_n"
+        fi
+    done
+    echo "  frozen=$([ -f "$W/frozen" ] && echo 1 || echo 0)  saver_frozen=$([ -f "$W/saver_frozen" ] && echo 1 || echo 0)  booted=$([ -f "$W/booted" ] && echo 1 || echo 0)"
+    echo
+
+    echo "--- 2. Memory & Swap ---"
+    free -m 2>/dev/null || grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree' /proc/meminfo
+    echo
+    cat /proc/swaps 2>/dev/null || true
+    echo "  swappiness=$(cat /proc/sys/vm/swappiness 2>/dev/null)  ksm=$(cat /sys/kernel/mm/ksm/run 2>/dev/null || echo n/a)"
+    echo
+
+    echo "--- 3. CPU & Battery & Wi-Fi ---"
+    _gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo ?)
+    _cur=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo ?)
+    _min=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 2>/dev/null || echo ?)
+    echo "  cpu0: gov=$_gov cur=${_cur}kHz min=${_min}kHz"
+    _bat=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null || echo ?)
+    _chg=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null || echo ?)
+    _pst=$(lipc-get-prop com.lab126.powerd state 2>/dev/null || echo ?)
+    echo "  powerd: battery=${_bat}% charging=${_chg} state=${_pst}"
+    if command -v iw >/dev/null 2>&1; then
+        echo "  wlan0: $(iw dev wlan0 get power_save 2>/dev/null || echo n/a)"
+    fi
+    echo
+
+    echo "--- 4. WeRead AOT & Storage ---"
+    if [ -x "$ZD/runtime/zdroid-aot.sh" ]; then
+        ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | sed 's/^/  /'
+    fi
+    df -h /mnt/base-us "$SYS" 2>/dev/null | sed 's/^/  /'
+    echo
+}
+
+if [ "$DUMP" = 0 ]; then
+    run_overview
+    dump_file "5. Recent zdroid.log" "$SYS/zdroid.log" 25
+    echo "Tip: run 'sh $0 --dump' to export a full USB-readable diagnostic file."
+    exit 0
+fi
+
+mkdir -p "$ZD/logs" 2>/dev/null || true
+OUT="$ZD/logs/diag-$(date '+%Y%m%d-%H%M%S').txt"
+
+# 若系统盘未挂载（例如 KINDLE_UI=stop 彻底退出后在书架点诊断），临时挂载读取日志与 dropbox 崩溃记录后再安全卸载
+_diag_mnt=0
+if ! grep -q " $SYS " /proc/mounts 2>/dev/null && [ -f /mnt/base-us/zdroid-kpw4-sys.img ]; then
+    . "$ZD/runtime/lib/core.sh" 2>/dev/null || true
+    storage_mount >/dev/null 2>&1 && _diag_mnt=1 || true
+fi
+
+{
+    run_overview
+
+    echo "--- 5. Mounts (zdroid / loop) ---"
+    grep -E 'zdroid|loop|/mnt/base-us' /proc/mounts 2>/dev/null || true
+    echo
+
+    dump_file "6. Active zdroid.conf" "$ZD/config/zdroid.conf" 120
+    dump_file "7. User overrides (user.conf)" "$SYS/user.conf" 100
+    dump_file "8. Main zdroid.log" "$SYS/zdroid.log" 150
+    dump_file "9. Host start.log" "$ZD/logs/start.log" 80
+    dump_file "10. Host install.log" "$ZD/logs/install.log" 80
+    dump_file "11. Host fsck.log" "$ZD/logs/fsck.log" 40
+    dump_file "12. Host last-run.log" "$ZD/logs/last-run.log" 60
+    dump_file "13. Stop log" "/tmp/zdroid-kpw4-stop.log" 60
+    dump_file "14. EPD bridge log" "$W/epd.log" 80
+    dump_file "15. Input log" "$W/input.log" 60
+    dump_file "16. Input stderr" "$W/input.err" 40
+    dump_file "17. Actions log" "/dev/shm/zdroid-kpw4-actions.log" 60
+    dump_file "18. vdmemd log" "$W/vdmemd.log" 60
+    dump_file "19. vdkaf log" "$W/vdkaf.log" 40
+    dump_file "20. shutw log" "$W/shutw.log" 40
+    dump_file "20b. minipanel log" "$W/minipanel.log" 40
+
+    echo "--- 21. Android crash dropbox / ANR / tombstones / logcat ---"
+    if [ -d "$SYS/data/system/dropbox" ]; then
+        for _df in $(ls -t "$SYS/data/system/dropbox"/*crash* "$SYS/data/system/dropbox"/*anr* "$SYS/data/system/dropbox"/*wtf* 2>/dev/null | head -n 4); do
+            [ -f "$_df" ] || continue
+            echo "[dropbox: $(basename "$_df")]"
+            case "$_df" in
+                *.gz) gzip -dc "$_df" 2>/dev/null | head -n 60 || true ;;
+                *)    head -n 60 "$_df" 2>/dev/null || true ;;
+            esac
+            echo
+        done
+    fi
+    if [ -f "$SYS/data/anr/traces.txt" ]; then
+        echo "[anr/traces.txt WeRead main thread]"
+        awk '/^----- pid /{p=0} /Cmd line: com\.tencent\.weread\.eink/{p=1} p && /^"main" /{m=1} p && m{print; c++; if(c>=45){exit}}' "$SYS/data/anr/traces.txt" 2>/dev/null || true
+        echo
+    fi
+    for _tf in $(ls -t "$SYS/data/tombstones"/tombstone_* 2>/dev/null | head -n 2); do
+        [ -f "$_tf" ] || continue
+        echo "[tombstone: $(basename "$_tf")]"
+        head -n 45 "$_tf" 2>/dev/null || true
+        echo
+    done
+
+    _cp=$(cat "$W/pid" 2>/dev/null || true)
+    if [ -n "$_cp" ] && kill -0 "$_cp" 2>/dev/null; then
+        _did_thaw=0
+        if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
+            _did_thaw=1
+            . "$ZD/runtime/lib/core.sh" 2>/dev/null || true
+            . "$ZD/runtime/lib/container.sh" 2>/dev/null || true
+            . "$ZD/runtime/lib/sleep.sh" 2>/dev/null || true
+            touch "$W/kfb/ctl/sleep" 2>/dev/null || true
+            android_thaw >/dev/null 2>&1 || true
+            usleep 400000 2>/dev/null || sleep 1
+        fi
+        echo "[logcat -b crash]"
+        chroot "/proc/$_cp/root" /system/bin/logcat -b crash -d -v threadtime 2>&1 | tail -n 80 || true
+        echo
+        echo "[logcat -d tail]"
+        chroot "/proc/$_cp/root" /system/bin/logcat -d -v threadtime 2>&1 | grep -E 'weread|ActivityManager|AndroidRuntime|FATAL|ANR|lmkd|lowmemorykiller|SIGSEGV|SIGILL|SIGABRT' | tail -n 80 || true
+        if [ "$_did_thaw" = 1 ]; then
+            android_freeze >/dev/null 2>&1 || true
+        fi
+    else
+        echo "  (container not running; logcat skipped, see dropbox/tombstones above)"
+    fi
+    echo
+
+    echo "--- 22. dmesg tail ---"
+    dmesg 2>/dev/null | tail -n 50 || true
+} > "$OUT" 2>&1
+
+if [ "$_diag_mnt" = 1 ]; then
+    storage_umount >/dev/null 2>&1 || true
+fi
+sync 2>/dev/null || true
+echo "[diag] exported full report to: $OUT ($(wc -c < "$OUT" 2>/dev/null | tr -d ' ') bytes)"

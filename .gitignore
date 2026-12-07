@@ -1,0 +1,31 @@
+# macOS / editor junk
+.DS_Store
+._*
+*.swp
+*.swo
+*~
+
+# Upstream prebuilt binaries, kernel modules, and AOSP rootfs (~133 MB total)
+# Kept locally in assets/ and verified via assets/MANIFEST.txt (never committed to Git).
+# Extract locally using: sh tools/prepare-assets.sh --mini <...> --legacy <...>
+assets/bin/
+assets/kmod/
+assets/rootfs/
+
+# Proprietary APKs, disk images, local downloads, personal configs & logs
+apks/
+local-apks/
+bundles/
+downloads/
+out/
+tmp/
+logs/
+user.conf
+*.apk
+*.img
+*.tar.gz
+*.tar.gz.sha256
+*.zip
+*.ko
+*.log
+diag-*.txt

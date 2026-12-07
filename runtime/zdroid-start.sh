@@ -1,0 +1,261 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 主启动入口（支持冷启动 / 冻结秒恢复 / --in-chroot / --exit）
+# 整个脚本包在 { } 里，确保被覆盖更新时不会读到半截。
+{
+# 仅在宿主侧关闭从启动器/SSH 继承的多余 FD，防止漏进 zygote 导致开机失败。
+# 注意：eval 内绝不加 2>/dev/null（busybox ash 1.34 在 FD 11 会死循环）。
+case "$1" in
+    --in-chroot) ;;
+    *)
+        for _fd in $(ls /proc/$$/fd 2>/dev/null); do
+            case "$_fd" in 0|1|2|*[!0-9]*) ;; *) eval "exec $_fd>&-" ;; esac
+        done ;;
+esac
+
+umask 022
+ZD=${ZD:-$(cd "$(dirname "$0")/.." && pwd)}
+. "$ZD/runtime/lib/core.sh"
+. "$ZD/runtime/lib/kpw4_tune.sh"
+. "$ZD/runtime/lib/kindle_ui.sh"
+. "$ZD/runtime/lib/container.sh"
+. "$ZD/runtime/lib/weread.sh"
+. "$ZD/runtime/lib/sleep.sh"
+. "$ZD/runtime/lib/daemon.sh"
+
+mkdir -p "$W" "$ZD/logs" 2>/dev/null || true
+
+# 阶段二：unshare -m 内部入口
+if [ "$1" = "--in-chroot" ]; then
+    zd_load_conf
+    container_run_in_ns "$2" "$3"
+    exit 1
+fi
+
+# 兜底返回 Kindle 入口（由 zdroid-action.sh 8 秒超时触发）
+if [ "$1" = "--exit" ]; then
+    zd_load_conf
+    ( : >>"$LOG" ) 2>/dev/null && exec >>"$LOG" 2>&1
+    t "start(--exit): direct return to kindle (pid $$)"
+    do_exit
+    exit 0
+fi
+
+# 检查 Kindle 是否正在关机或重启
+kindle_shutting_down() {
+    [ -e /tmp/shutdown_in_progress ] || return 1
+    initctl status shutdown 2>/dev/null | grep -q 'start/' && return 0
+    case "$(runlevel 2>/dev/null | awk '{print $2}')" in 0|6) return 0 ;; esac
+    return 1
+}
+
+if kindle_shutting_down; then
+    zd_notice "Kindle 正在关机或重启，已取消启动微信读书" "Kindle shutting down: launch skipped" 4
+    exit 0
+fi
+
+# 脱离书架启动器进程组与会话，避免被 Kindle 框架回收
+if [ -z "${ZDROID_DETACHED:-}" ]; then
+    echo 0 > /proc/$$/oom_score_adj 2>/dev/null || true
+    zd_slog "launch requested pid=$$"
+    if command -v setsid >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
+        exec env -i ZDROID_DETACHED=1 ZD="$ZD" PATH="$PATH" setsid sh "$0" "$@" </dev/null
+    fi
+    ZDROID_DETACHED=1
+fi
+
+# 若有正在进行的 stop，最多等 30 秒让它收尾
+_sp=$(cat /tmp/zdroid-kpw4-stop.pid 2>/dev/null)
+if [ -n "$_sp" ] && kill -0 "$_sp" 2>/dev/null; then
+    _wi=0
+    while kill -0 "$_sp" 2>/dev/null && [ "$_wi" -lt 60 ]; do
+        usleep 500000 2>/dev/null || sleep 1
+        _wi=$((_wi + 1))
+    done
+fi
+
+# 先挂载系统盘并打开日志（超过 512KB 自动截断）
+if [ -f "$SYSTEM_IMG" ]; then
+    storage_mount || true
+fi
+mkdir -p "$SYS" 2>/dev/null || true
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 524288 ]; then
+    tail -c 262144 "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG" || rm -f "$LOG.tmp"
+fi
+if ( : >>"$LOG" ) 2>/dev/null; then
+    exec >>"$LOG" 2>&1
+else
+    zd_slog "cannot write $LOG, falling back to /tmp/zdroid-kpw4-start.log"
+    exec >>/tmp/zdroid-kpw4-start.log 2>&1
+fi
+
+zd_load_conf
+echo "== $(date '+%F %T') zdroid-start up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null) ui=$KINDLE_UI =="
+
+# 启动全部宿主后台守护
+start_helpers() {
+    rm -rf "$W/exiting" "$W/exit.ack"
+    alive "$W/cmd.pid" && kill "$(cat "$W/cmd.pid")" 2>/dev/null || true
+    alive "$W/watchdog.pid" && kill "$(cat "$W/watchdog.pid")" 2>/dev/null || true
+    alive "$W/sleep.pid" && kill "$(cat "$W/sleep.pid")" 2>/dev/null || true
+
+    cmd_listen &
+    echo $! > "$W/cmd.pid"
+
+    sleep_watch &
+    echo $! > "$W/sleep.pid"
+
+    watchdog_loop &
+    echo $! > "$W/watchdog.pid"
+
+    kpw4_dedup_start
+
+    # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（显式指定 --touch-ts 对齐 veradroid-input）
+    vdmemd_start
+
+    # 关机钩子：全部脚本复制到 tmpfs 运行，绝不占住 /mnt/base-us
+    if [ ! -e /tmp/shutdown_in_progress ] && [ -x "$ZD/bin/vdshutwatch" ] && ! alive "$W/shutw.pid"; then
+        mkdir -p "$W/stop-bundle/runtime/lib" "$W/stop-bundle/config" 2>/dev/null || true
+        cp -f "$ZD/runtime/zdroid-stop.sh" "$W/stop-bundle/runtime/" 2>/dev/null || true
+        cp -f "$ZD/runtime/lib/"*.sh "$W/stop-bundle/runtime/lib/" 2>/dev/null || true
+        cp -f "$ZD/config/zdroid.conf" "$W/stop-bundle/config/" 2>/dev/null || true
+        ( cd / && exec "$ZD/bin/vdshutwatch" env ZD="$W/stop-bundle" sh "$W/stop-bundle/runtime/zdroid-stop.sh" --shutdown ) </dev/null >>"$W/shutw.log" 2>&1 &
+        echo $! > "$W/shutw.pid"
+    fi
+
+    host_oom_protect
+}
+
+# 检查已存在的容器是否健康
+container_unusable() {
+    _cp=$1
+    _comm=$(cat "/proc/$_cp/comm" 2>/dev/null)
+    [ "$_comm" = init ] || { echo "pid $_cp comm=$_comm"; return 0; }
+    [ -f "$W/booted" ] || return 0
+    _ss=; _sf=
+    for _p in $(container_pids); do
+        case "$(cat "/proc/$_p/comm" 2>/dev/null)" in
+            system_server) _ss=1 ;;
+            surfaceflinger) _sf=1 ;;
+        esac
+    done
+    [ -n "$_ss" ] && [ -n "$_sf" ] && return 0
+    [ -n "$_ss" ] || echo "system_server gone"
+    [ -n "$_sf" ] || echo "surfaceflinger gone"
+}
+
+P=$(cat "$W/pid" 2>/dev/null)
+if [ -n "$P" ] && kill -0 "$P" 2>/dev/null && [ ! -d "$W/starting" ]; then
+    _why=$(container_unusable "$P" | tr '\n' ';')
+    if [ -n "$_why" ]; then
+        t "start: existing container unusable ($_why), resetting"
+        zd_splash "容器状态异常，正在重置重启…" 34
+        exec >>/tmp/zdroid-kpw4-stop.log 2>&1
+        ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1 || true
+        storage_mount || true
+        ( : >>"$LOG" ) 2>/dev/null && exec >>"$LOG" 2>&1
+        P=
+    fi
+fi
+
+# === 路径 A：容器已冻结 -> ~1 秒极速解冻 ===
+if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then
+    if [ -f "$W/frozen" ]; then
+        if ! mkdir "$W/thawing" 2>/dev/null; then
+            _tp=$(cat "$W/thawing/pid" 2>/dev/null)
+            if [ -n "$_tp" ] && kill -0 "$_tp" 2>/dev/null; then
+                t "thaw: already in progress (pid $_tp)"
+                exit 0
+            fi
+        fi
+        echo $$ > "$W/thawing/pid"
+        trap 'rm -f "$W/thawing/pid"; rmdir "$W/thawing" 2>/dev/null' EXIT
+
+        t "thaw: resuming frozen container (pid $P)"
+        kpw4_cpu_set performance
+        framework_stop
+        zd_splash "正在恢复微信读书…" 38
+        touch "$X/ctl/sleep"
+        input_grab
+        android_thaw
+        rm -f "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze"
+        alive "$W/epd.pid" || display_start
+        start_helpers
+        usleep 300000 2>/dev/null || sleep 1
+        rm -f "$X/ctl/sleep"
+        epd_send FULL || true
+
+        weread_launch
+        weread_protect
+        kpw4_cpu_restore
+        kpw4_cpu_tune_on
+        t "thaw: ready"
+        exit 0
+    fi
+
+    # === 路径 B：容器已在运行 -> 直接切到微信读书 ===
+    t "start: container already running (pid $P), bringing WeRead to front"
+    weread_launch
+    epd_send FULL || true
+    exit 0
+fi
+
+# === 路径 C：冷启动 ===
+if ! mkdir "$W/starting" 2>/dev/null; then
+    _sp2=$(cat "$W/starting/pid" 2>/dev/null)
+    if [ -n "$_sp2" ] && kill -0 "$_sp2" 2>/dev/null; then
+        t "start: already starting (pid $_sp2), ignoring duplicate tap"
+        exit 0
+    fi
+fi
+echo $$ > "$W/starting/pid"
+trap 'rm -f "$W/starting/pid"; rmdir "$W/starting" 2>/dev/null' EXIT
+
+# 清理上次异常遗留状态（干净时瞬间跳过）
+ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" --stale >/dev/null 2>&1 || true
+
+# 确认系统镜像与 Micro-AOSP rootfs 就绪
+if ! storage_mount || [ ! -x "$R/init" ]; then
+    zd_notice "未找到 ZDroid KPW4 系统镜像，请先运行离线安装脚本" "Missing rootfs: run installer/install-kpw4.sh first" 8
+    exit 1
+fi
+
+# 加载 KPW4 4.1.15 binder/uinput 内核模块
+if ! kmod_load; then
+    zd_notice "当前 KPW4 固件内核 ($(uname -r)) 缺少匹配的 binder 模块" "No matching 4.1.15 binder.ko for this firmware" 10
+    exit 1
+fi
+
+# 锁定启动期性能，调优内存/swap/build.prop
+kpw4_cpu_set performance
+kpw4_mem_on
+kpw4_android_props
+
+# 接管 Kindle 原生 UI 并显示开机提示
+framework_stop || {
+    kpw4_cpu_restore
+    kpw4_mem_restore
+    zd_notice "接管 Kindle 界面失败" "Failed to pause Kindle UI" 6
+    exit 1
+}
+zd_splash "正在启动微信读书 (ZDroid KPW4)…" 36
+touch "$W/splash.on"
+
+# 显示桥 + 触摸前端 + 容器启动
+display_prepare
+settings_publish
+touch "$X/ctl/sleep"
+display_start || {
+    ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1 || true
+    exit 1
+}
+input_start || true
+container_start
+start_helpers
+
+# 后台完成 boot_completed 后初始化与微信读书拉起
+( weread_after_boot ) </dev/null >>"$LOG" 2>&1 &
+echo $! > "$W/afterboot.pid"
+t "start: cold boot handed off (afterboot pid $!)"
+exit 0
+}

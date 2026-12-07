@@ -1,0 +1,174 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 彻底停止容器、清理全部挂载与循环设备并安全恢复 Kindle 书架
+# 参数：
+#   (无)        完整停止 + 恢复 Kindle 界面 + USB 就绪检查
+#   --shutdown  由 vdshutwatch 关机钩子调用：停容器卸镜像，不拉回 Kindle UI
+#   --stale     冷启动前快速清理残留（若上次已彻底退出则瞬间返回）
+{
+ZD=${ZD:-$(cd "$(dirname "$0")/.." && pwd)}
+. "$ZD/runtime/lib/core.sh"
+. "$ZD/runtime/lib/kpw4_tune.sh"
+. "$ZD/runtime/lib/kindle_ui.sh"
+. "$ZD/runtime/lib/container.sh"
+. "$ZD/runtime/lib/weread.sh"
+. "$ZD/runtime/lib/sleep.sh"
+
+STALE=
+SHUT=
+case "${1:-}" in
+    --stale)    STALE=1 ;;
+    --shutdown) SHUT=1 ;;
+esac
+
+kmsg() { [ -n "$SHUT" ] && echo "zdroid-stop: $*" > /dev/kmsg 2>/dev/null || true; }
+
+# --stale 快速跳过判定
+if [ -n "$STALE" ]; then
+    _sp=$(cat /tmp/zdroid-kpw4-stop.pid 2>/dev/null)
+    if ! { [ -n "$_sp" ] && kill -0 "$_sp" 2>/dev/null; } \
+       && [ ! -f "$W/pid" ] && [ ! -f "$W/epd.pid" ] && [ ! -f "$W/input.pid" ] \
+       && [ ! -d "$X" ] && [ ! -d "$FZ" ] \
+       && [ -z "$(container_pids)" ]; then
+        exit 0
+    fi
+fi
+
+# 防止并发 stop 叠加
+if [ -z "$STALE" ]; then
+    echo $$ > /tmp/zdroid-kpw4-stop.pid
+    trap 'rm -f /tmp/zdroid-kpw4-stop.pid' EXIT
+fi
+
+kmsg "begin"
+RS=
+[ -f "$W/restarting" ] && RS=1
+zd_load_conf
+
+# 收集祖先进程链，避免由 sleep_watch/saver_exit_check 触发时误杀自己
+_anc=" $$ "
+_ap=$$; _ai=0
+while [ "$_ai" -lt 16 ]; do
+    _ap=$(awk '$1 == "PPid:" {print $2; exit}' "/proc/$_ap/status" 2>/dev/null)
+    case "$_ap" in ''|0|1|*[!0-9]*) break ;; esac
+    _anc="$_anc$_ap "
+    _ai=$((_ai + 1))
+done
+in_anc() { case "$_anc" in *" $1 "*) return 0 ;; esac; return 1; }
+
+# 若冷启动尚在进行，先终止它（排除祖先）
+if [ -z "$STALE" ]; then
+    _stp=$(cat "$W/starting/pid" 2>/dev/null)
+    if [ -n "$_stp" ] && ! in_anc "$_stp" && kill -0 "$_stp" 2>/dev/null; then
+        kill "$_stp" 2>/dev/null || true
+        usleep 300000 2>/dev/null || true
+        kill -9 "$_stp" 2>/dev/null || true
+        rm -f "$W/starting/pid"
+        rmdir "$W/starting" 2>/dev/null || true
+    fi
+fi
+
+# 停止 vdmemd 并解冻容器（SIGSTOP 状态收不到 SIGKILL）
+if alive "$W/vdmemd.pid"; then
+    _vmp=$(cat "$W/vdmemd.pid")
+    kill "$_vmp" 2>/dev/null || true
+    usleep 200000 2>/dev/null || true
+    kill -9 "$_vmp" 2>/dev/null || true
+fi
+rm -f "$W/vdmemd.pid"
+[ -d "$FZ" ] && android_thaw 2>/dev/null || true
+
+# 停止宿主辅助进程及其非祖先子进程
+_kill_list=""
+for _f in minipanel watchdog sleep cmd afterboot aot dedup shutw; do
+    _p=$(cat "$W/$_f.pid" 2>/dev/null)
+    [ -n "$_p" ] || continue
+    for _c in $(pgrep -P "$_p" 2>/dev/null); do
+        for _cc in $(pgrep -P "$_c" 2>/dev/null); do
+            in_anc "$_cc" || { kill "$_cc" 2>/dev/null && _kill_list="$_kill_list $_cc"; }
+        done
+        in_anc "$_c" || { kill "$_c" 2>/dev/null && _kill_list="$_kill_list $_c"; }
+    done
+    in_anc "$_p" || { kill "$_p" 2>/dev/null && _kill_list="$_kill_list $_p"; }
+done
+if [ -n "$_kill_list" ]; then
+    usleep 400000 2>/dev/null || sleep 1
+    for _p in $_kill_list; do kill -9 "$_p" 2>/dev/null || true; done
+fi
+for _f in minipanel watchdog sleep cmd afterboot aot dedup shutw; do rm -f "$W/$_f.pid"; done
+
+# 在删除 $W/pid 之前记录容器 rootfs 身份
+_croot=$(container_root_id)
+
+# 停止触摸前端与显示桥
+input_stop
+display_stop
+
+# 彻底终止所有容器进程（KPW4 hostns 无 PID 命名空间，按 rootfs/loop 精确识别）
+_i=0
+while [ "$_i" -lt 20 ]; do
+    _cps=$(container_pids "$_croot")
+    [ -n "$_cps" ] || break
+    kill -CONT $_cps 2>/dev/null || true
+    kill -9 $_cps 2>/dev/null || true
+    usleep 200000 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+done
+kmsg "container stopped"
+
+# 卸载容器残留挂载与微信读书 tmpfs
+weread_umount_tmpfs
+awk -v r="$R/" 'index($2, r) == 1 { print length($2), $2 }' /proc/mounts | sort -rn | while read -r _ _m; do
+    umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null || true
+done
+
+# 恢复 fb0 旋转、CPU 调频、VM/Swap/KSM 与 Wi-Fi 接口
+if [ -f "$W/fb0.rotate.orig" ] && [ -w /sys/class/graphics/fb0/rotate ]; then
+    cat "$W/fb0.rotate.orig" > /sys/class/graphics/fb0/rotate 2>/dev/null || true
+fi
+kpw4_cpu_tune_restore
+kpw4_cpu_restore
+kpw4_mem_restore
+wifi_restore_iface
+
+# 正常停止时保留最近一次运行时日志尾部到 U 盘，便于重启/插 USB 后排查问题（关机路径不写 /mnt/base-us）
+if [ -z "$STALE" ] && [ -z "$SHUT" ] && [ -d "$ZD/logs" ]; then
+    {
+        echo "== last-run saved at $(date '+%F %T') =="
+        echo "--- epd.log ---"; tail -n 25 "$W/epd.log" 2>/dev/null || true
+        echo "--- input.err ---"; tail -n 20 "$W/input.err" 2>/dev/null || true
+        echo "--- vdmemd.log ---"; tail -n 20 "$W/vdmemd.log" 2>/dev/null || true
+        echo "--- minipanel.log ---"; tail -n 20 "$W/minipanel.log" 2>/dev/null || true
+    } > "$ZD/logs/last-run.log" 2>/dev/null || true
+fi
+
+# 清理运行时 tmpfs 状态
+rm -rf "$X" "$FZ" "$W/alarmfix" "$W/exiting" "$W/thawing" "$W/stop-bundle"
+rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W/saver.t0" \
+      "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
+      "$W/lastinput" "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/installing" \
+      "$W/hosts" "$W/cmdline" "$W/gestures" "$W/inject" "$W/fb0.rotate.orig" "$W/epd.log" \
+      "$W/input.log" "$W/input.err" "$W/vdmemd.log" "$W/vdmemd.restarts" "$W/minipanel.log" "$W/shutw.log"
+
+# 把 stdout/stderr 挪出系统盘再卸载 ext4 镜像（避免 $SYS busy）
+cd / 2>/dev/null || true
+exec >>/tmp/zdroid-kpw4-stop.log 2>&1
+
+if [ -z "$STALE" ]; then
+    storage_umount
+    kmsg "storage unmounted"
+fi
+
+if [ -n "$SHUT" ]; then
+    vdkaf_stop
+    kmsg "done (shutdown)"
+    exit 0
+fi
+
+if [ -z "$STALE" ] && [ -z "$RS" ]; then
+    framework_start
+    userstore_check stop
+fi
+
+exit 0
+}

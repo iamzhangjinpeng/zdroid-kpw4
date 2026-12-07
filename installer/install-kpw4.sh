@@ -1,0 +1,205 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 100% 独立离线安装与升级脚本（直接使用本仓库提取的 assets/，不再需要外部官方包）
+#
+# 准备工作（电脑 USB 挂载 Kindle 后一条命令完成）：
+#   sh tools/deploy-kpw4.sh --stage-usb /Volumes/Kindle
+#   # 并把微信读书墨水屏版 APK（weread_1.9.7.apk 或 weread_2.1.2.apk）放入 Kindle 的 zdroid-apks/
+#
+# 运行方式（弹出 USB 后，KPW4 通过 SSH 执行）：
+#   sh /mnt/us/zdroid-kpw4-src/installer/install-kpw4.sh
+#   # 可选指定 ext4 镜像大小（默认 1536 MB）：
+#   IMG_MB=1536 sh /mnt/us/zdroid-kpw4-src/installer/install-kpw4.sh
+{
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+export PATH
+
+ZD=/mnt/base-us/zdroid-kpw4
+SYS=/mnt/base-us/system/zdroid-kpw4
+SYSTEM_IMG=/mnt/base-us/zdroid-kpw4-sys.img
+DOC=/mnt/us/documents
+IMG_MB=${IMG_MB:-1536}
+
+SRC_DIR=$(cd "$(dirname "$0")/.." && pwd)
+ASSETS_DIR="$SRC_DIR/assets"
+ROOTFS_TAR="$ASSETS_DIR/rootfs/kpw4-rootfs.tar.gz"
+INST_LOG=/tmp/zdroid-kpw4-install.log
+: > "$INST_LOG" 2>/dev/null || true
+
+# 拷贝 fbink 到 tmpfs 以绕过 /mnt/us 可能的 noexec，确保书架点击安装也能清晰显示中文进度
+FBINK=
+if [ -f "$ASSETS_DIR/bin/fbink" ] && cp -f "$ASSETS_DIR/bin/fbink" /tmp/zd-inst-fbink 2>/dev/null; then
+    chmod 755 /tmp/zd-inst-fbink 2>/dev/null || true
+    /tmp/zd-inst-fbink -e >/dev/null 2>&1 && FBINK=/tmp/zd-inst-fbink
+fi
+if [ -z "$FBINK" ]; then
+    for _fb in /mnt/us/koreader/fbink /mnt/us/libkh/bin/fbink; do
+        [ -x "$_fb" ] && "$_fb" -e >/dev/null 2>&1 && { FBINK=$_fb; break; }
+    done
+fi
+KFONT=
+for _kf in /usr/java/lib/fonts/STHeitiMedium.ttf /usr/java/lib/fonts/STSongMedium.ttf; do
+    [ -f "$_kf" ] && { KFONT=$_kf; break; }
+done
+
+say() {
+    echo "[install] $1${2:+ ($2)}"
+    echo "[install] $1${2:+ ($2)}" >> "$INST_LOG" 2>/dev/null || true
+    if [ -x "$FBINK" ] && [ -n "$KFONT" ]; then
+        "$FBINK" -q -c -m -M -t "regular=$KFONT,px=34" "$1${2:+
+
+$2}" 2>/dev/null && return 0
+    fi
+    if command -v eips >/dev/null 2>&1; then
+        eips -c >/dev/null 2>&1 || true
+        eips 1 3 "$1" >/dev/null 2>&1 || true
+        [ -n "${2:-}" ] && eips 1 5 "$2" >/dev/null 2>&1 || true
+    fi
+}
+
+die() {
+    say "安装失败：$1" "${2:-请插 USB 查看 zdroid-kpw4/logs/install.log}"
+    sleep 10
+    exit 1
+}
+
+# 防止安装期间自动休眠
+_orig_ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null || echo 0)
+lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
+cleanup() {
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver "${_orig_ps:-0}" 2>/dev/null || true
+    rm -f /tmp/zd-inst-fbink 2>/dev/null || true
+    mkdir -p "$ZD/logs" 2>/dev/null || true
+    [ -f "$INST_LOG" ] && cp -f "$INST_LOG" "$ZD/logs/install.log" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+say "ZDroid KPW4 离线安装" "纯本地 assets/，无需联网"
+
+# 1. 基础环境与本地 assets 完整性校验
+KREL=$(uname -r)
+KV=$(uname -v)
+say "Kernel: $KREL | $KV"
+case "$KREL" in
+    4.1.*) ;;
+    *) say "WARNING: expected KPW4 4.1.x kernel, got $KREL" ;;
+esac
+
+[ -d "$ASSETS_DIR/bin" ]  || die "Missing $ASSETS_DIR/bin"  "Run deploy-kpw4.sh --stage-usb first"
+[ -d "$ASSETS_DIR/kmod" ] || die "Missing $ASSETS_DIR/kmod" "Run deploy-kpw4.sh --stage-usb first"
+[ -f "$ROOTFS_TAR" ]      || die "Missing $ROOTFS_TAR"      "Run deploy-kpw4.sh --stage-usb first"
+
+# 2. 严格校验本机 KPW4 4.1.15 binder.ko uname-v 精确匹配
+say "Checking KPW4 4.1.15 binder.ko..." "$KREL"
+_kmod_ok=0
+for _uf in "$ASSETS_DIR/kmod/$KREL"/pw4-*/uname-v; do
+    [ -f "$_uf" ] || continue
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        if [ "$_line" = "$KV" ]; then
+            _kmod_ok=1
+            say "Matched kmod: $(basename "$(dirname "$_uf")")"
+            break
+        fi
+    done < "$_uf"
+    [ "$_kmod_ok" = 1 ] && break
+done
+if [ "$_kmod_ok" != 1 ]; then
+    die "No matching KPW4 binder.ko for this firmware" "uname-v: $KV"
+fi
+
+# 3. 如果已有运行中的 ZDroid 容器，先彻底停掉
+if [ -x "$ZD/runtime/zdroid-stop.sh" ]; then
+    say "Stopping running ZDroid container..."
+    ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1 || true
+fi
+
+# 4. 确保 /mnt/base-us 可执行
+case "$(stat -f -c %T /mnt/base-us 2>/dev/null || true)" in
+    vfat|msdos|exfat) mount -o remount,exec /mnt/base-us 2>/dev/null || true ;;
+esac
+
+# 5. 安装本仓库提取的 KPW4 专属 bin/、kmod/ 与运行时脚本
+say "Installing KPW4 bin, kmod & runtime..."
+mkdir -p "$ZD/bin" "$ZD/kmod" "$ZD/config" "$ZD/runtime/lib" "$ZD/entries" "$ZD/logs" "$ZD/screensaver" "$ZD/tools"
+
+cp -a "$ASSETS_DIR/bin/." "$ZD/bin/" || die "Failed to copy assets/bin"
+cp -a "$ASSETS_DIR/kmod/." "$ZD/kmod/" || die "Failed to copy assets/kmod"
+chmod 755 "$ZD/bin/"* 2>/dev/null || true
+chmod 644 "$ZD/bin/hwcomposer.kindle.so" "$ZD/bin/libvdshim.so" 2>/dev/null || true
+
+cp -a "$SRC_DIR/runtime/." "$ZD/runtime/" || die "Failed to copy runtime/"
+cp -a "$SRC_DIR/entries/." "$ZD/entries/" || die "Failed to copy entries/"
+[ -f "$SRC_DIR/tools/diag-kpw4.sh" ] && cp -f "$SRC_DIR/tools/diag-kpw4.sh" "$ZD/tools/"
+[ -f "$SRC_DIR/LICENSE" ] && cp -f "$SRC_DIR/LICENSE" "$ZD/"
+[ -f "$ZD/config/zdroid.conf" ] && cp -f "$ZD/config/zdroid.conf" "$ZD/config/zdroid.conf.bak" 2>/dev/null || true
+cp -f "$SRC_DIR/config/zdroid.conf" "$ZD/config/zdroid.conf" || die "Failed to copy zdroid.conf"
+chmod 755 "$ZD/runtime/"*.sh "$ZD/entries/"*.sh "$ZD/tools/"*.sh 2>/dev/null || true
+
+# 6. 创建或复用 ext4 系统盘镜像（8MB 分块低优先级写入 + sync，防止 KPW4 eMMC 看门狗超时）
+if [ ! -f "$SYSTEM_IMG" ]; then
+    _free_mb=$(df -Pm /mnt/base-us 2>/dev/null | awk 'NR==2 {print $4}')
+    _need_mb=$((IMG_MB + 200))
+    if [ "${_free_mb:-0}" -lt "$_need_mb" ] 2>/dev/null; then
+        die "Not enough free space on /mnt/base-us (${_free_mb:-0}MB < ${_need_mb}MB)"
+    fi
+    say "Creating ${IMG_MB}MB ext4 image..." "Chunked 8MB writes (2-4 min)"
+    rm -f "$SYSTEM_IMG.tmp"
+    _chunks=$((IMG_MB / 8))
+    _c=0
+    while [ "$_c" -lt "$_chunks" ]; do
+        nice -n 19 dd if=/dev/zero bs=1048576 count=8 >> "$SYSTEM_IMG.tmp" 2>/dev/null \
+            || die "dd failed at chunk $_c/$_chunks"
+        _c=$((_c + 1))
+        if [ $((_c % 8)) -eq 0 ]; then
+            sync 2>/dev/null || true
+            usleep 100000 2>/dev/null || true
+            say "Image progress: $((_c * 8)) / ${IMG_MB} MB"
+        fi
+    done
+    sync 2>/dev/null || true
+    say "Formatting ext4 system image..."
+    nice -n 19 mkfs.ext4 -F -O ^metadata_csum "$SYSTEM_IMG.tmp" >/dev/null 2>&1 \
+        || nice -n 19 mkfs.ext4 -F "$SYSTEM_IMG.tmp" >/dev/null 2>&1 \
+        || die "mkfs.ext4 failed"
+    mv -f "$SYSTEM_IMG.tmp" "$SYSTEM_IMG"
+else
+    say "Reusing existing $SYSTEM_IMG (user data preserved)"
+fi
+
+# 7. 挂载系统盘并解压 KPW4 专属 AOSP 7.1.1 rootfs（ro.vd.oec=2，保留 $SYS/data 与 user.conf）
+. "$ZD/runtime/lib/core.sh"
+storage_mount || die "Failed to mount $SYSTEM_IMG"
+
+say "Extracting KPW4 AOSP rootfs..." "Please wait 1-2 minutes"
+rm -rf "$SYS/rootfs.new" "$SYS/rootfs.old" "$SYS/data/dalvik-cache"/* 2>/dev/null || true
+mkdir -p "$SYS/rootfs.new" "$SYS/data" "$SYS/preinstall"
+nice -n 19 tar -xzf "$ROOTFS_TAR" -C "$SYS/rootfs.new" \
+    || die "Failed to extract $ROOTFS_TAR"
+
+[ -d "$SYS/rootfs" ] && mv "$SYS/rootfs" "$SYS/rootfs.old"
+mv "$SYS/rootfs.new" "$SYS/rootfs"
+rm -rf "$SYS/rootfs.old"
+
+# 8. 预置微信读书 APK（若已放到 /mnt/us/zdroid-apks/）
+mkdir -p /mnt/us/zdroid-apks 2>/dev/null || true
+for _apk in /mnt/us/zdroid-apks/*.apk /mnt/base-us/zdroid-apks/*.apk; do
+    [ -f "$_apk" ] || continue
+    say "Staging APK: $(basename "$_apk")"
+    cp -f "$_apk" "$SYS/preinstall/" 2>/dev/null || true
+done
+
+# 9. 安装 Kindle 书架启动脚本（启动 / 彻底关闭 / 一键热点编译 / 一键诊断）
+mkdir -p "$DOC" 2>/dev/null || true
+for _e in ZDroid-WeRead.sh ZDroid-Stop.sh ZDroid-AOT.sh ZDroid-Diag.sh; do
+    [ -f "$ZD/entries/$_e" ] && cp -f "$ZD/entries/$_e" "$DOC/$_e" && chmod 755 "$DOC/$_e" 2>/dev/null || true
+done
+
+# 10. 安全卸载系统盘，保证立即可插 USB
+sync 2>/dev/null || true
+storage_umount
+
+say "ZDroid KPW4 安装完成！" "请返回书架点击 ZDroid-WeRead.sh 启动微信读书"
+sleep 5
+exit 0
+}

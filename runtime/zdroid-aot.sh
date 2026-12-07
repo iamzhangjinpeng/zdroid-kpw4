@@ -1,0 +1,156 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZDroid KPW4 — 微信读书专用热点 AOT 编译器（speed-profile）
+# 用法：
+#   sh zdroid-aot.sh status    查看当前 OAT 编译级别与 profile 大小
+#   sh zdroid-aot.sh compile   执行 speed-profile 热点编译（快，几十秒，推荐翻阅 20+ 页后执行）
+#   sh zdroid-aot.sh speed     执行完整 speed 编译（耗时数分钟但覆盖全路径，推荐插电执行）
+#   sh zdroid-aot.sh auto      看门狗充电空闲自动触发（24h 内最多执行一次，须先积累 profile）
+ZD=${ZD:-$(cd "$(dirname "$0")/.." && pwd)}
+. "$ZD/runtime/lib/core.sh"
+zd_load_conf
+
+PKG=${WEREAD_PKG:-com.tencent.weread.eink}
+MODE=${1:-status}
+
+odex_path() {
+    for _o in "$SYS"/data/app/"$PKG"-*/oat/arm/base.odex; do
+        [ -f "$_o" ] && { echo "$_o"; return 0; }
+    done
+    return 1
+}
+
+oat_filter() {
+    _o=$(odex_path) || { echo "none"; return 0; }
+    # 只读 OAT 文件头前 32 KB（毫秒级，避免从 eMMC 全扫 68MB base.odex）
+    _f=$(dd if="$_o" bs=4096 count=8 2>/dev/null | tr '\0' '\n' 2>/dev/null | awk '$0 == "compiler-filter" { getline; print; exit }')
+    echo "${_f:-unknown}"
+}
+
+profile_bytes() {
+    _pf="$SYS/data/misc/profiles/cur/0/$PKG/primary.prof"
+    [ -f "$_pf" ] && wc -c < "$_pf" 2>/dev/null | tr -d ' ' || echo 0
+}
+
+case "$MODE" in
+    status)
+        _o=$(odex_path || true)
+        _sz=0
+        [ -n "$_o" ] && _sz=$(ls -lh "$_o" 2>/dev/null | awk '{print $5}')
+        echo "package:         $PKG"
+        echo "compiler-filter: $(oat_filter)"
+        echo "base.odex size:  ${_sz:-0}"
+        echo "profile bytes:   $(profile_bytes)"
+        exit 0 ;;
+    auto)
+        # 仅当容器已开机、当前在充电、用户空闲、且距离上次成功 >= 24h 时触发
+        [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || exit 0
+        alive "$W/aot.pid" && exit 0
+        _cur_f=$(oat_filter)
+        case "$_cur_f" in
+            speed|everything)
+                : > "$W/aot.done" 2>/dev/null || true
+                t "aot(auto): already $_cur_f, skipping to avoid downgrade"
+                exit 0 ;;
+        esac
+        _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
+        _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
+        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0); _last_pb=${_last_pb:-0}
+        _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
+        if [ "$_cur_f" = speed-profile ]; then
+            if [ $((_now - _last)) -lt 604800 ] 2>/dev/null || [ $((_cur_pb - _last_pb)) -lt 2048 ] 2>/dev/null; then
+                : > "$W/aot.done" 2>/dev/null || true
+                t "aot(auto): already speed-profile (age=$(( (_now - _last) / 3600 ))h, prof=${_cur_pb}B vs ${_last_pb}B), skipping"
+                exit 0
+            fi
+        fi
+        # 先等待用户空闲 60 秒（避免阅读翻页中途抢占单核 CPU）
+        sleep 60
+        [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || exit 0
+        if [ -f "$W/lastinput" ]; then
+            _li=$(stat -c %Y "$W/lastinput" 2>/dev/null || echo 0)
+            _n2=$(date +%s 2>/dev/null || echo 0)
+            if [ $((_n2 - _li)) -lt 45 ] 2>/dev/null; then
+                t "aot(auto): user active recently, will retry next tick"
+                exit 0
+            fi
+        fi
+        if [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -cd '0-9')" != 1 ]; then
+            t "aot(auto): unplugged before start, will retry next charge"
+            exit 0
+        fi
+        # 先通知微信读书把内存中的 JIT 热点刷盘，再检查档案大小
+        _wpid=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
+        if [ -n "$_wpid" ]; then
+            kill -USR1 "$_wpid" 2>/dev/null || true
+            sleep 2
+        fi
+        _pb=$(profile_bytes)
+        if [ "${_pb:-0}" -lt 4096 ] 2>/dev/null; then
+            t "aot(auto): profile still small (${_pb}B < 4KB), read more pages first"
+            exit 0
+        fi ;;
+    compile|speed)
+        [ -f "$W/booted" ] || { echo "ZDroid container is not booted."; exit 1; }
+        alive "$W/aot.pid" && { echo "AOT compile already running."; exit 0; } ;;
+    *)
+        echo "Usage: $0 [status|compile|speed|auto]"
+        exit 1 ;;
+esac
+
+TARGET_FILTER=speed-profile
+[ "$MODE" = speed ] && TARGET_FILTER=speed
+
+echo $$ > "$W/aot.pid"
+trap 'rm -f "$W/aot.pid" "$X/aot.allow"' EXIT
+
+# 检查系统盘余量（至少留 120MB，防止 base.odex 写爆 ext4）
+_free_mb=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
+if [ "${_free_mb:-0}" -lt 120 ] 2>/dev/null; then
+    t "aot: low disk (${_free_mb:-0}MB < 120MB), aborting"
+    exit 1
+fi
+
+# 通知微信读书把内存中的 JIT profile 刷盘
+_wpid=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
+if [ -n "$_wpid" ]; then
+    kill -USR1 "$_wpid" 2>/dev/null || true
+    sleep 2
+fi
+
+_pb=$(profile_bytes)
+t "aot: starting $TARGET_FILTER compile for $PKG (profile=${_pb}B, before=$(oat_filter))"
+
+# 硬链接零拷贝保护旧 base.odex：installd 会在编译前 unlink 旧路径，若中途超时/被杀立刻回滚防写残
+_odex_orig=$(odex_path || true)
+_odex_keep=
+if [ -n "$_odex_orig" ] && [ -s "$_odex_orig" ]; then
+    _odex_keep="${_odex_orig}.zdkeep"
+    rm -f "$_odex_keep" 2>/dev/null || true
+    ln "$_odex_orig" "$_odex_keep" 2>/dev/null || _odex_keep=
+fi
+
+# 授权 dex2oat-wrap 放行本次宿主编译，以低优先级单线程运行（最长 10 分钟；nice 放进容器命令内）
+: > "$X/aot.allow" 2>/dev/null || true
+chmod 644 "$X/aot.allow" 2>/dev/null || true
+_t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+_aot_out=$(adb_sh_t 600 "nice -n 15 cmd package compile -m $TARGET_FILTER -f $PKG" 2>&1 || true)
+_after=$(oat_filter)
+if [ "$_after" = "$TARGET_FILTER" ]; then
+    rm -f "$X/aot.allow" "$_odex_keep" 2>/dev/null || true
+    _t1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
+    echo "${_pb:-0}" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
+    : > "$W/aot.done" 2>/dev/null || true
+    t "aot: finished in $((_t1 - _t0))s (after=$_after)"
+else
+    rm -f "$X/aot.allow"
+    _msg=$(printf '%s' "$_aot_out" | tr '\r\n' ' ' | cut -c1-160)
+    if [ -n "$_odex_keep" ] && [ -f "$_odex_keep" ]; then
+        mv -f "$_odex_keep" "$_odex_orig" 2>/dev/null || true
+        t "aot: compile incomplete (got=$_after, out=$_msg), restored previous base.odex (filter=$(oat_filter))"
+    else
+        t "aot: compile failed or timed out (filter=$_after, out=$_msg)"
+    fi
+    exit 1
+fi
