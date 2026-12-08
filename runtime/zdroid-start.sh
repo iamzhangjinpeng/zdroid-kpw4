@@ -113,13 +113,17 @@ start_helpers() {
     # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（显式指定 --touch-ts 对齐 veradroid-input）
     vdmemd_start
 
-    # 关机钩子：全部脚本复制到 tmpfs 运行，绝不占住 /mnt/base-us
+    # 关机钩子：二进制与全部脚本复制到 tmpfs 运行，绝不占住 /mnt/base-us
     if [ ! -e /tmp/shutdown_in_progress ] && [ -x "$ZD/bin/vdshutwatch" ] && ! alive "$W/shutw.pid"; then
         mkdir -p "$W/stop-bundle/runtime/lib" "$W/stop-bundle/config" 2>/dev/null || true
+        cp -f "$ZD/bin/vdshutwatch" "$W/stop-bundle/vdshutwatch" 2>/dev/null || true
+        chmod 755 "$W/stop-bundle/vdshutwatch" 2>/dev/null || true
         cp -f "$ZD/runtime/zdroid-stop.sh" "$W/stop-bundle/runtime/" 2>/dev/null || true
         cp -f "$ZD/runtime/lib/"*.sh "$W/stop-bundle/runtime/lib/" 2>/dev/null || true
         cp -f "$ZD/config/zdroid.conf" "$W/stop-bundle/config/" 2>/dev/null || true
-        ( cd / && exec "$ZD/bin/vdshutwatch" env ZD="$W/stop-bundle" sh "$W/stop-bundle/runtime/zdroid-stop.sh" --shutdown ) </dev/null >>"$W/shutw.log" 2>&1 &
+        _sw_bin="$W/stop-bundle/vdshutwatch"
+        [ -x "$_sw_bin" ] || _sw_bin="$ZD/bin/vdshutwatch"
+        ( cd / && exec "$_sw_bin" env ZDROID_SHUTDOWN=1 ZD="$W/stop-bundle" sh "$W/stop-bundle/runtime/zdroid-stop.sh" --shutdown ) </dev/null >>"$W/shutw.log" 2>&1 &
         echo $! > "$W/shutw.pid"
     fi
 
@@ -144,12 +148,36 @@ container_unusable() {
     [ -n "$_sf" ] || echo "surfaceflinger gone"
 }
 
+# 原子目录锁（防墨水屏双击 TOCTOU，空 pid 短暂等待后再判陈旧锁）
+zd_lock_dir() { # lock_dir
+    _ld=$1
+    if mkdir "$_ld" 2>/dev/null; then
+        echo $$ > "$_ld/pid"
+        return 0
+    fi
+    _li=0
+    while [ "$_li" -lt 5 ]; do
+        _lp=$(cat "$_ld/pid" 2>/dev/null)
+        [ -n "$_lp" ] && break
+        usleep 100000 2>/dev/null || sleep 1
+        _li=$((_li + 1))
+    done
+    if [ -n "$_lp" ] && kill -0 "$_lp" 2>/dev/null; then
+        return 1
+    fi
+    rm -rf "$_ld" 2>/dev/null || true
+    mkdir "$_ld" 2>/dev/null || return 1
+    echo $$ > "$_ld/pid"
+    return 0
+}
+
 P=$(cat "$W/pid" 2>/dev/null)
 if [ -n "$P" ] && kill -0 "$P" 2>/dev/null && [ ! -d "$W/starting" ]; then
     _why=$(container_unusable "$P" | tr '\n' ';')
     if [ -n "$_why" ]; then
         t "start: existing container unusable ($_why), resetting"
         zd_splash "容器状态异常，正在重置重启…" 34
+        touch "$W/restarting"
         exec >>/tmp/zdroid-kpw4-stop.log 2>&1
         ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1 || true
         storage_mount || true
@@ -161,14 +189,10 @@ fi
 # === 路径 A：容器已冻结 -> ~1 秒极速解冻 ===
 if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then
     if [ -f "$W/frozen" ]; then
-        if ! mkdir "$W/thawing" 2>/dev/null; then
-            _tp=$(cat "$W/thawing/pid" 2>/dev/null)
-            if [ -n "$_tp" ] && kill -0 "$_tp" 2>/dev/null; then
-                t "thaw: already in progress (pid $_tp)"
-                exit 0
-            fi
+        if ! zd_lock_dir "$W/thawing"; then
+            t "thaw: already in progress (pid $(cat "$W/thawing/pid" 2>/dev/null || echo '?'))"
+            exit 0
         fi
-        echo $$ > "$W/thawing/pid"
         trap 'rm -f "$W/thawing/pid"; rmdir "$W/thawing" 2>/dev/null' EXIT
 
         t "thaw: resuming frozen container (pid $P)"
@@ -201,14 +225,10 @@ if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then
 fi
 
 # === 路径 C：冷启动 ===
-if ! mkdir "$W/starting" 2>/dev/null; then
-    _sp2=$(cat "$W/starting/pid" 2>/dev/null)
-    if [ -n "$_sp2" ] && kill -0 "$_sp2" 2>/dev/null; then
-        t "start: already starting (pid $_sp2), ignoring duplicate tap"
-        exit 0
-    fi
+if ! zd_lock_dir "$W/starting"; then
+    t "start: already starting (pid $(cat "$W/starting/pid" 2>/dev/null || echo '?')), ignoring duplicate tap"
+    exit 0
 fi
-echo $$ > "$W/starting/pid"
 trap 'rm -f "$W/starting/pid"; rmdir "$W/starting" 2>/dev/null' EXIT
 
 # 清理上次异常遗留状态（干净时瞬间跳过）
@@ -246,6 +266,7 @@ display_prepare
 settings_publish
 touch "$X/ctl/sleep"
 display_start || {
+    exec >>/tmp/zdroid-kpw4-stop.log 2>&1
     ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1 || true
     exit 1
 }

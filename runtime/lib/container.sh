@@ -67,6 +67,11 @@ kfb_home_chown() {
     [ -f "$X/fg" ] || : > "$X/fg"
     chown "$_u:0" "$X/fg" 2>/dev/null || true
     chmod 0644 "$X/fg" 2>/dev/null || true
+    # 收紧命令 FIFO 仅允许 ZDroidHome（及宿主 root）写入，防止其他侧载 App 越权调用宿主命令
+    if [ -p "$X/ctl/cmd" ]; then
+        chown "$_u:0" "$X/ctl/cmd" 2>/dev/null || true
+        chmod 0600 "$X/ctl/cmd" 2>/dev/null || true
+    fi
 }
 
 settings_publish() {
@@ -85,7 +90,7 @@ settings_publish() {
         echo "KFB_DARKEN=${KFB_DARKEN:-0}"
         echo "KFB_ROTATE=${KFB_ROTATE:-0}"
         echo "KFB_AUTO_ROTATE=0"
-        echo "KFB_ANIM_MODE=0"
+        echo "KFB_ANIM_MODE=${KFB_ANIM_MODE:-0}"
         echo "KFB_SCROLLDELAY=${KFB_SCROLLDELAY:-450}"
         echo "KFB_SCROLLSTYLE=${KFB_SCROLLSTYLE:-1}"
         echo "KFB_SCROLLWFM=${KFB_SCROLLWFM:-0}"
@@ -129,7 +134,7 @@ display_start() {
         --settle "${KFB_SETTLE:-18}" \
         --hold "${KFB_HOLD:-0}" \
         --flip-input 2000 \
-        --anim-mode 0 \
+        --anim-mode "${KFB_ANIM_MODE:-0}" \
         --scroll-delay "${KFB_SCROLLDELAY:-450}" \
         --scroll-style "${KFB_SCROLLSTYLE:-1}" \
         --scroll-a2 "${KFB_SCROLLWFM:-0}" \
@@ -138,11 +143,25 @@ display_start() {
     renice -n -8 "$!" >/dev/null 2>&1 || true
     echo "${KFB_ROTATE:-0}" > "$W/rotate"
     usleep 400000 2>/dev/null || sleep 1
+    if ! alive "$W/epd.pid"; then
+        t "display: veradroid-epd exited immediately"
+        rm -f "$W/epd.pid" "$W/rotate"
+        return 1
+    fi
     t "display: veradroid-epd pid $(cat "$W/epd.pid")"
 }
 
 display_stop() {
-    alive "$W/epd.pid" && kill "$(cat "$W/epd.pid")" 2>/dev/null || true
+    if alive "$W/epd.pid"; then
+        _dp=$(cat "$W/epd.pid")
+        kill "$_dp" 2>/dev/null || true
+        _di=0
+        while [ "$_di" -lt 6 ] && kill -0 "$_dp" 2>/dev/null; do
+            usleep 100000 2>/dev/null || sleep 1
+            _di=$((_di + 1))
+        done
+        kill -9 "$_dp" 2>/dev/null || true
+    fi
     rm -f "$W/epd.pid" "$W/rotate"
 }
 
@@ -224,20 +243,34 @@ input_start() {
     fi
 
     KFB_TOUCH="/dev/input/$_vt"
-    KFB_KEYS_VIRT="/dev/input/$_vk"
+    KFB_KEYS_VIRT=
+    [ -n "$_vk" ] && KFB_KEYS_VIRT="/dev/input/$_vk"
     for _n in $_vt $_vk; do
+        [ -n "$_n" ] || continue
         [ -e "/dev/input/$_n" ] && continue
         _dev=$(cat "/sys/class/input/$_n/dev" 2>/dev/null)
         [ -n "$_dev" ] && mknod "/dev/input/$_n" c "${_dev%%:*}" "${_dev#*:}" 2>/dev/null || true
     done
-    chmod 666 "$KFB_TOUCH" "$KFB_KEYS_VIRT" 2>/dev/null || true
+    chmod 666 "$KFB_TOUCH" ${KFB_KEYS_VIRT:+"$KFB_KEYS_VIRT"} 2>/dev/null || true
     t "input: $_real -> $KFB_TOUCH (0ms window, boost=${BOOST_MS:-420}ms)"
 }
 
 input_release() { alive "$W/input.pid" && kill -USR1 "$(cat "$W/input.pid")" 2>/dev/null || true; }
 input_grab()    { alive "$W/input.pid" && kill -USR2 "$(cat "$W/input.pid")" 2>/dev/null || true; }
 input_reset()   { [ -p "$W/inject" ] && alive "$W/input.pid" && echo "reset ${1:-host}" 1<>"$W/inject" 2>/dev/null || true; }
-input_stop()    { alive "$W/input.pid" && kill "$(cat "$W/input.pid")" 2>/dev/null || true; rm -f "$W/input.pid"; }
+input_stop() {
+    if alive "$W/input.pid"; then
+        _ip=$(cat "$W/input.pid")
+        kill "$_ip" 2>/dev/null || true
+        _ii=0
+        while [ "$_ii" -lt 6 ] && kill -0 "$_ip" 2>/dev/null; do
+            usleep 100000 2>/dev/null || sleep 1
+            _ii=$((_ii + 1))
+        done
+        kill -9 "$_ip" 2>/dev/null || true
+    fi
+    rm -f "$W/input.pid"
+}
 
 # --- 3. hostnet（KPW4 无 tun，共用 Kindle Wi-Fi）---
 hostnet_write() {

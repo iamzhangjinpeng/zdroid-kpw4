@@ -33,6 +33,31 @@ profile_bytes() {
     [ -f "$_pf" ] && wc -c < "$_pf" 2>/dev/null | tr -d ' ' || echo 0
 }
 
+# 原子锁：防看门狗 60s 周期或手动双击并发拉起多个 dex2oat
+aot_acquire_lock() {
+    _al="$W/aot.lock"
+    if ! mkdir "$_al" 2>/dev/null; then
+        _li=0
+        while [ "$_li" -lt 5 ]; do
+            _lp=$(cat "$_al/pid" 2>/dev/null)
+            [ -n "$_lp" ] && break
+            usleep 100000 2>/dev/null || sleep 1
+            _li=$((_li + 1))
+        done
+        if [ -n "$_lp" ] && kill -0 "$_lp" 2>/dev/null; then
+            return 1
+        fi
+        rm -rf "$_al" 2>/dev/null || true
+        mkdir "$_al" 2>/dev/null || return 1
+    fi
+    echo $$ > "$_al/pid"
+    echo $$ > "$W/aot.pid"
+    trap 'rm -f "$W/aot.pid" "$X/aot.allow" "$W/aot.lock/pid"; rmdir "$W/aot.lock" 2>/dev/null' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    return 0
+}
+
 case "$MODE" in
     status)
         _o=$(odex_path || true)
@@ -46,7 +71,7 @@ case "$MODE" in
     auto)
         # 仅当容器已开机、当前在充电、用户空闲且新增 profile 达到阈值时，走 profman 无 -f 去重检查
         [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || exit 0
-        alive "$W/aot.pid" && exit 0
+        aot_acquire_lock || exit 0
         _cur_f=$(oat_filter)
         case "$_cur_f" in
             speed|everything)
@@ -66,7 +91,7 @@ case "$MODE" in
                 exit 0
             fi
         fi
-        # 先等待用户空闲 60 秒（避免阅读翻页中途抢占单核 CPU）
+        # 先等待用户空闲 60 秒（避免阅读翻页中途抢占单核 CPU；已持锁防止看门狗 60s 重复拉起）
         sleep 60
         [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || exit 0
         if [ -f "$W/lastinput" ]; then
@@ -93,7 +118,7 @@ case "$MODE" in
         fi ;;
     compile|smart|speed)
         [ -f "$W/booted" ] || { echo "ZDroid container is not booted."; exit 1; }
-        alive "$W/aot.pid" && { echo "AOT compile already running."; exit 0; } ;;
+        aot_acquire_lock || { echo "AOT compile already running."; exit 2; } ;;
     *)
         echo "Usage: $0 [status|compile|smart|speed|auto]"
         exit 1 ;;
@@ -107,9 +132,6 @@ _before_f=$(oat_filter)
 if [ "$MODE" = smart ] || { [ "$MODE" = auto ] && [ "$_before_f" = speed-profile ]; }; then
     FORCE_FLAG="--check-prof true"
 fi
-
-echo $$ > "$W/aot.pid"
-trap 'rm -f "$W/aot.pid" "$X/aot.allow"' EXIT
 
 # 检查系统盘余量（至少留 120MB，防止 base.odex 写爆 ext4）
 _free_mb=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
@@ -143,9 +165,12 @@ fi
 : > "$X/aot.allow" 2>/dev/null || true
 chmod 644 "$X/aot.allow" 2>/dev/null || true
 _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
-_aot_out=$(adb_sh_t 600 "nice -n 15 cmd package compile -m $TARGET_FILTER $FORCE_FLAG $PKG" 2>&1 || true)
+_aot_rc=0
+_aot_out=$(adb_sh_t 600 "nice -n 15 cmd package compile -m $TARGET_FILTER $FORCE_FLAG $PKG" 2>&1) || _aot_rc=$?
 _after=$(oat_filter)
-if [ "$_after" = "$TARGET_FILTER" ]; then
+_aot_bad=0
+case "$_aot_out" in *Failure*|*Error*|*Exception*) _aot_bad=1 ;; esac
+if [ "$_aot_rc" -eq 0 ] && [ "$_aot_bad" -eq 0 ] && [ "$_after" = "$TARGET_FILTER" ]; then
     rm -f "$X/aot.allow" "$_odex_keep" 2>/dev/null || true
     _t1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     _dt=$((_t1 - _t0))

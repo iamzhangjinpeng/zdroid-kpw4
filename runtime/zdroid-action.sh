@@ -8,10 +8,15 @@ X=$W/kfb
 SYS=/mnt/base-us/system/zdroid-kpw4
 AL=/dev/shm/zdroid-kpw4-actions.log
 
-if [ "$1" != poke ]; then
-    [ -f "$AL" ] && [ "$(wc -c < "$AL" 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 "$AL" > "$AL.tmp" 2>/dev/null && mv -f "$AL.tmp" "$AL"; }
-    echo "[$(date +%T)] action $1 $2" >> "$AL"
+# poke 每次触摸都会回调，走快速路径避免重复读取 U 盘/系统盘配置
+if [ "$1" = poke ]; then
+    touch "$W/lastinput" 2>/dev/null || true
+    lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true
+    exit 0
 fi
+
+[ -f "$AL" ] && [ "$(wc -c < "$AL" 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 "$AL" > "$AL.tmp" 2>/dev/null && mv -f "$AL.tmp" "$AL"; }
+echo "[$(date +%T)] action $1 $2" >> "$AL"
 
 [ -f "$ZD/config/zdroid.conf" ] && . "$ZD/config/zdroid.conf"
 [ -f "$SYS/user.conf" ] && . "$SYS/user.conf"
@@ -23,7 +28,7 @@ send_cmd() {
 }
 
 fifo_put() {
-    ( printf '%s\n' "$1" > "$X/epd.fifo" ) & _fp=$!
+    ( printf '%s\n' "$1" > "$X/epd.fifo" ) </dev/null >/dev/null 2>&1 & _fp=$!
     ( sleep 3; kill "$_fp" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
 }
 
@@ -60,6 +65,7 @@ frontlight_step() { # + | -
     _p=com.lab126.powerd
     _cur=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
     _max=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null)
+    case "$_cur:$_max" in ''|*[!0-9:]*) return 0 ;; *:*:*) return 0 ;; esac
     [ -n "$_cur" ] && [ -n "$_max" ] || return 0
     [ "$1" = "+" ] && _n=$((_cur + 1)) || _n=$((_cur - 1))
     [ "$(lipc-get-prop "$_p" flAuto 2>/dev/null)" = 1 ] && lipc-set-prop -i "$_p" flAuto 0 2>/dev/null || true

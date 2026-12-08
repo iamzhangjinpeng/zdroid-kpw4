@@ -33,12 +33,15 @@ weread_mount_tmpfs_in_ns() { # target_data_dir
     done
 }
 
-# 宿主侧为微信读书卸载残留 tmpfs（stop 时调用）
-weread_umount_tmpfs() {
-    awk -v pkg="${WEREAD_PKG:-com.tencent.weread.eink}" '
-        $3 == "tmpfs" && index($2, pkg "/") > 0 { print length($2), $2 }
-    ' /proc/mounts | sort -rn | while read -r _ _m; do
-        umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null || true
+# 尝试在容器 mount namespace 内卸载微信读书 tmpfs（卸载/降级前调用，避免残留旧 UID 挂载点）
+weread_umount_ns_tmpfs() {
+    _cp=$(cat "$W/pid" 2>/dev/null)
+    [ -n "$_cp" ] && kill -0 "$_cp" 2>/dev/null || return 0
+    command -v nsenter >/dev/null 2>&1 || return 0
+    _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    for _spec in $WEREAD_TMPFS_SPECS; do
+        _rel=${_spec%%:*}
+        nsenter -m -t "$_cp" umount -l "/data/data/$_pkg/$_rel" 2>/dev/null || true
     done
 }
 
@@ -156,7 +159,8 @@ weread_install_pending_apks() {
             adb_sh_t 15 'setprop pm.dexopt.install verify-at-runtime' >/dev/null 2>&1 || true
             cp -f "$_apk" "$SYS/data/local/tmp/zdinst.apk" || continue
             _apk_pkg=$(apk_read_pkg /data/local/tmp/zdinst.apk)
-            echo "$$" > "$W/installing"
+            _inst_me=$(sh -c 'echo $PPID')
+            echo "$_inst_me" > "$W/installing"
             _res=$(adb_sh_t 300 'pm install -r -d -g /data/local/tmp/zdinst.apk' 2>&1 || true)
             case "$_res" in
                 *INSTALL_FAILED_VERSION_DOWNGRADE*|*INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
@@ -165,6 +169,7 @@ weread_install_pending_apks() {
                     fi
                     if [ -n "$_apk_pkg" ] && apk_is_user_pkg "$_apk_pkg"; then
                         t "weread: version downgrade/signature change, replacing $_apk_pkg"
+                        [ "$_apk_pkg" = "$_pkg" ] && weread_umount_ns_tmpfs
                         adb_sh_t 60 "pm uninstall $_apk_pkg" >/dev/null 2>&1 || true
                         _res=$(adb_sh_t 300 'pm install -r -g /data/local/tmp/zdinst.apk' 2>&1 || true)
                     else
@@ -242,7 +247,7 @@ weread_after_boot() {
     t "after_boot: sys.boot_completed=1"
     cut -d. -f1 /proc/uptime > "$W/booted"
 
-    # 一次性系统设置（跳过开机向导、关闭错误弹窗、动画归零、禁用无用包、启用 VeraIME）
+    # 一次性系统设置（跳过开机向导、保留 ANR「等待/关闭」弹窗防误杀、动画归零、禁用无用包、启用 VeraIME）
     if [ ! -f "$SYS/data/.zd-init-done" ]; then
         adb_sh_t 60 '
             settings put global device_provisioned 1
@@ -348,16 +353,28 @@ weread_after_boot() {
                 rm -f "$X/aot.allow" ;;
         esac
 
-        # 容器运行态补挂 tmpfs（首次安装完时目录刚建出来）
+        # 容器运行态补挂 tmpfs（仅当 nsenter 可用时进入容器 mnt_ns 挂载；若已有降级残留挂载则同步新 UID 属主）
         _wx_dir="/data/data/$_pkg"
-        if [ -d "$SYS$_wx_dir" ] && ! grep -q " $_wx_dir/files/xlog tmpfs " "/proc/$_p0/mounts" 2>/dev/null; then
+        if [ -d "$SYS$_wx_dir" ]; then
             _ug=$(stat -c '%u:%g' "$SYS$_wx_dir" 2>/dev/null)
             _u=${_ug%%:*}; _g=${_ug#*:}
             case "$_u:$_g" in [0-9]*:[0-9]*)
-                mkdir -p "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
-                chown "$_u:$_g" "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
-                chmod 0700 "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
-                adb_sh_t 10 "mount -t tmpfs -o size=8m,mode=0700,uid=$_u,gid=$_g tmpfs $_wx_dir/files/xlog" >/dev/null 2>&1 || true ;;
+                for _spec in $WEREAD_TMPFS_SPECS; do
+                    _rel=${_spec%%:*}
+                    _mp="/proc/$_p0/root$_wx_dir/$_rel"
+                    [ -d "$_mp" ] && chown "$_u:$_g" "$_mp" 2>/dev/null || true
+                done
+                if ! grep -q " $_wx_dir/files/xlog tmpfs " "/proc/$_p0/mounts" 2>/dev/null; then
+                    mkdir -p "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
+                    chown "$_u:$_g" "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
+                    chmod 0700 "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
+                    if command -v nsenter >/dev/null 2>&1; then
+                        zd_timeout 10 nsenter -m -t "$_p0" mount -t tmpfs -o "size=8m,mode=0700,uid=$_u,gid=$_g" tmpfs "$_wx_dir/files/xlog" 2>/dev/null \
+                            && t "weread: mounted runtime xlog tmpfs" || true
+                    else
+                        t "weread: nsenter unavailable; xlog tmpfs will activate on next container boot"
+                    fi
+                fi ;;
             esac
         fi
 
@@ -403,12 +420,12 @@ weread_after_boot() {
         fi
         return 0
     else
-        t "weread: $_pkg not installed; put APK in /mnt/us/zdroid-apks/ and restart"
+        t "weread: $_pkg not installed; opening ZDroidHome shelf"
+        adb_sh_t 15 'am start -n com.zdroid.home/.HomeActivity' >/dev/null 2>&1 || true
         rm -f "$W/splash.on" "$X/ctl/sleep"
         epd_send FULL || true
         kpw4_cpu_restore
         kpw4_cpu_tune_on
-        zd_splash "请把微信读书 APK 放入 zdroid-apks/ 后重启" 32
     fi
     t "after_boot: ready"
 }

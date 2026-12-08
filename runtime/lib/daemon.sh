@@ -12,7 +12,7 @@ status_write() {
     _wifi=$(wifi_state)
     _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
     _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
-    _t="$X/ctl/status.tmp.$$"
+    _t="$X/ctl/status.tmp.$(sh -c 'echo $PPID')"
     {
         echo "battery=${_bat:-0}"
         echo "charging=${_chg:-0}"
@@ -39,7 +39,9 @@ settings_apply_live() {
     if [ -s "$_sf" ]; then
         while IFS='=' read -r _k _v; do
             case "$_k" in
-                KFB_SMOOTH|KFB_CONTRAST|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ROTATE|KFB_ANIM_MODE|KINDLE_UI|BOOST_MS)
+                KFB_ROTATE)
+                    case "$_v" in 0|90|180|270) zd_conf_set "$USER_CONF" "$_k" "$_v" || true ;; esac ;;
+                KFB_SMOOTH|KFB_CONTRAST|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ANIM_MODE|KINDLE_UI|BOOST_MS)
                     case "$_v" in ''|*[!0-9A-Za-z._]*) continue ;; esac
                     zd_conf_set "$USER_CONF" "$_k" "$_v" || true ;;
             esac
@@ -47,7 +49,9 @@ settings_apply_live() {
     fi
     rm -f "$_sf"
     _old_rot=$(cat "$W/rotate" 2>/dev/null || echo 0)
+    case "$_old_rot" in 0|90|180|270) ;; *) _old_rot=0 ;; esac
     zd_load_conf
+    case "${KFB_ROTATE:-0}" in 0|90|180|270) ;; *) KFB_ROTATE=0 ;; esac
     settings_publish
     gestures_write
     epd_send SET "$KFB_CONTRAST" 0 "$KFB_FLASH" "$KFB_INVERT" "$KFB_MODE" "$KFB_SETTLE" "${KFB_LIGHTF:-0}" "${KFB_DARKEN:-0}" || true
@@ -82,6 +86,14 @@ do_exit() {
         touch "$X/ctl/sleep"
         if android_freeze; then
             touch "$W/frozen"
+            alive "$W/watchdog.pid" && kill "$(cat "$W/watchdog.pid")" 2>/dev/null || true
+            rm -f "$W/watchdog.pid"
+            _me_pid=$(sh -c 'echo $PPID')
+            if alive "$W/cmd.pid"; then
+                _cpid=$(cat "$W/cmd.pid" 2>/dev/null)
+                [ -n "$_cpid" ] && [ "$_cpid" != "$_me_pid" ] && [ "$_cpid" != "$$" ] && kill "$_cpid" 2>/dev/null || true
+            fi
+            rm -f "$W/cmd.pid"
             kpw4_cpu_tune_restore
             kpw4_cpu_restore
             input_release
@@ -90,8 +102,6 @@ do_exit() {
             kpw4_dedup_stop
             alive "$W/minipanel.pid" && kill "$(cat "$W/minipanel.pid")" 2>/dev/null || true
             rm -f "$W/minipanel.pid"
-            alive "$W/watchdog.pid" && kill "$(cat "$W/watchdog.pid")" 2>/dev/null || true
-            rm -f "$W/watchdog.pid"
             framework_start
             userstore_check freeze
             t "daemon: frozen & returned to kindle bookshelf"
@@ -181,6 +191,7 @@ cmd_listen() {
     _fifo="$X/ctl/cmd"
     rm -f "$_fifo"
     mkfifo -m 666 "$_fifo" || return 1
+    kfb_home_chown
     exec 3<>"$_fifo"
     while read -r _line <&3; do
         _c=${_line%% *}
@@ -240,6 +251,8 @@ cmd_listen() {
                 _fl_p=com.lab126.powerd
                 _fl_c=$(zd_timeout 5 lipc-get-prop "$_fl_p" flIntensity 2>/dev/null || echo 0)
                 _fl_m=$(zd_timeout 5 lipc-get-prop "$_fl_p" flMaxIntensity 2>/dev/null || echo 24)
+                case "$_fl_c" in ''|*[!0-9]*) _fl_c=0 ;; esac
+                case "$_fl_m" in ''|*[!0-9]*) _fl_m=24 ;; esac
                 [ "$_c" = fl_up ] && _fl_n=$((_fl_c + 1)) || _fl_n=$((_fl_c - 1))
                 [ "$_fl_n" -lt 0 ] && _fl_n=0; [ "$_fl_n" -gt "$_fl_m" ] && _fl_n=$_fl_m
                 zd_timeout 5 lipc-set-prop -i "$_fl_p" flAuto 0 2>/dev/null || true
@@ -260,34 +273,41 @@ cmd_listen() {
                 settings_apply_live
                 status_write ;;
             mini-clean-cache)
-                ( rm -f "$X/ctl/mini-clean.result"
+                ( _tok=$_a
+                  case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=$(date +%s 2>/dev/null || echo 0) ;; esac
+                  _ct="$X/ctl/mini-clean.result.tmp.$(sh -c 'echo $PPID')"
+                  rm -f "$X/ctl/mini-clean.result"
                   _mb=$(weread_clean_cache)
-                  _ts=$(date +%s 2>/dev/null || echo 0)
-                  printf 'OK|%s|%s\n' "$_mb" "$_ts" > "$X/ctl/mini-clean.result.tmp" && chmod 644 "$X/ctl/mini-clean.result.tmp" \
-                      && mv -f "$X/ctl/mini-clean.result.tmp" "$X/ctl/mini-clean.result"
+                  printf 'OK|%s|%s\n' "$_mb" "$_tok" > "$_ct" && chmod 644 "$_ct" \
+                      && mv -f "$_ct" "$X/ctl/mini-clean.result" || rm -f "$_ct"
                   status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
             uninstall)
-                ( _upkg=$_a
-                  _ts=$(date +%s 2>/dev/null || echo 0)
-                  _ut="$X/ctl/uninstall.result.tmp.$$"
+                ( _upkg=${_a%% *}
+                  case "$_a" in *" "*) _tok=${_a#* } ;; *) _tok= ;; esac
+                  case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=$(date +%s 2>/dev/null || echo 0) ;; esac
+                  _ut="$X/ctl/uninstall.result.tmp.$(sh -c 'echo $PPID')"
                   rm -f "$X/ctl/uninstall.result"
                   if apk_is_user_pkg "$_upkg"; then
                       t "daemon: uninstalling user package $_upkg"
+                      if [ "$_upkg" = "${WEREAD_PKG:-com.tencent.weread.eink}" ]; then
+                          weread_umount_ns_tmpfs
+                      fi
                       _ures=$(adb_sh_t 60 "pm uninstall $_upkg" 2>&1 || true)
                       case "$_ures" in
                           *Success*)
                               t "daemon: uninstalled $_upkg OK"
                               if [ "$_upkg" = "${WEREAD_PKG:-com.tencent.weread.eink}" ]; then
-                                  rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" 2>/dev/null || true
+                                  rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" \
+                                        "$W/weread.act" "$W/aot.done" 2>/dev/null || true
                               fi
-                              printf 'OK|%s|%s\n' "$_upkg" "$_ts" > "$_ut" ;;
+                              printf 'OK|%s|%s\n' "$_upkg" "$_tok" > "$_ut" ;;
                           *)
                               t "daemon: uninstall $_upkg FAILED: $(printf '%s' "$_ures" | tr '\r\n' ' ' | cut -c1-120)"
-                              printf 'ERR|%s|%s\n' "$_upkg" "$_ts" > "$_ut" ;;
+                              printf 'ERR|%s|%s\n' "$_upkg" "$_tok" > "$_ut" ;;
                       esac
                   else
                       t "daemon: refused uninstall for non-user/invalid package '$_upkg'"
-                      printf 'ERR|%s|%s\n' "$_upkg" "$_ts" > "$_ut"
+                      printf 'ERR|%s|%s\n' "$_upkg" "$_tok" > "$_ut"
                   fi
                   chmod 644 "$_ut" 2>/dev/null || true
                   mv -f "$_ut" "$X/ctl/uninstall.result" 2>/dev/null || rm -f "$_ut"

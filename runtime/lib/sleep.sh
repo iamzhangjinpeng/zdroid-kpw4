@@ -115,7 +115,7 @@ sleep_apply() { # saver | active
             usleep 250000 2>/dev/null || true
             # 先画屏保再冻结，按电源键即刻响应
             screensaver_show
-            if alive "$W/installing" || alive "$W/aot.pid" || pgrep -x dex2oat >/dev/null 2>&1; then
+            if alive "$W/installing" || [ -f "$X/aot.allow" ] || pgrep -x dex2oat >/dev/null 2>&1; then
                 rm -f "$W/saver_frozen"; touch "$W/saver_nofreeze"
                 t "sleep: install/aot active, left running during saver"
             else
@@ -190,7 +190,8 @@ sleep_watch() {
             fi
             rm -f "$_fifo"; mkfifo "$_fifo" 2>/dev/null || break
             exec 3<>"$_fifo"
-            ( lipc-wait-event com.lab126.powerd goingToScreenSaver,outOfScreenSaver,wakeupFromSuspend,exitingScreenSaver </dev/null >&3 2>/dev/null; echo __EOF__ >&3 ) </dev/null >/dev/null 2>&1 &
+            # 直接后台运行 lipc-wait-event（不包外层子 shell，避免 kill $_lw 泄漏孤儿进程与 D-Bus 连接）
+            lipc-wait-event com.lab126.powerd goingToScreenSaver,outOfScreenSaver,wakeupFromSuspend,exitingScreenSaver </dev/null >&3 2>/dev/null &
             _lw=$!
             ( sleep 60; echo __TICK__ >&3 ) </dev/null >/dev/null 2>&1 &
             _kp=$!
@@ -207,6 +208,7 @@ sleep_watch() {
                     __TICK__|__EOF__) break ;;
                 esac
             done
+            for _kc in $(pgrep -P "$_kp" 2>/dev/null); do kill -9 "$_kc" 2>/dev/null || true; done
             kill -9 "$_kp" "$_lw" 2>/dev/null || true
             wait "$_kp" "$_lw" 2>/dev/null || true
             exec 3>&-
@@ -223,7 +225,10 @@ sleep_watch() {
 sleep_watch_stop() {
     if alive "$W/sleep.pid"; then
         _sp=$(cat "$W/sleep.pid")
-        for _c in $(pgrep -P "$_sp" 2>/dev/null); do kill "$_c" 2>/dev/null || true; done
+        for _c in $(pgrep -P "$_sp" 2>/dev/null); do
+            for _cc in $(pgrep -P "$_c" 2>/dev/null); do kill -9 "$_cc" 2>/dev/null || true; done
+            kill -9 "$_c" 2>/dev/null || true
+        done
         kill "$_sp" 2>/dev/null || true
     fi
     rm -f "$W/sleep.pid" "$W/sleep.ev."*

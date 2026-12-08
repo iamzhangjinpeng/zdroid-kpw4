@@ -21,8 +21,6 @@ USER_CONF=$SYS/user.conf
 KPW4_W=1072
 KPW4_H=1448
 KPW4_DPI=300
-KPW4_FL_COLD=bl
-KPW4_KLIB_MP=/kindle_library
 
 # KPW4 4.1.15 内核为 2G/2G 虚拟地址分割：
 # 带 ro.vd.artbase 的镜像使用 8MB 栈（自顶向下 mmap）；老镜像用 unlimited 栈避免 libart 与 boot image 重叠。
@@ -36,10 +34,12 @@ zd_art_stack() {
 }
 zd_art_stack
 
-# 保证 /mnt/base-us 允许执行宿主二进制（部分固件 vfat 挂载带 noexec）
-case "$(stat -f -c %T /mnt/base-us 2>/dev/null || true)" in
-    vfat|msdos|exfat) mount -o remount,exec /mnt/base-us 2>/dev/null || true ;;
-esac
+# 保证 /mnt/base-us 允许执行宿主二进制（部分固件 vfat 挂载带 noexec；关机阶段不触碰 /mnt/base-us）
+if [ "${ZDROID_SHUTDOWN:-0}" != 1 ]; then
+    case "$(stat -f -c %T /mnt/base-us 2>/dev/null || true)" in
+        vfat|msdos|exfat) mount -o remount,exec /mnt/base-us 2>/dev/null || true ;;
+    esac
+fi
 
 # 加载配置：默认 zdroid.conf -> 用户覆盖 user.conf
 zd_load_conf() {
@@ -72,18 +72,20 @@ zd_conf_set() { # file key [value]
     mv -f "$_t" "$_f" 2>/dev/null || { rm -f "$_t"; return 1; }
 }
 
-# 探测可用 FBInk 与中文字体
+# 探测可用 FBInk 与中文字体（关机阶段不触碰 /mnt/us）
 FBINK=
-for _fb in "$ZD/bin/fbink" /mnt/us/koreader/fbink /mnt/us/libkh/bin/fbink; do
-    if [ -x "$_fb" ] && "$_fb" -e >/dev/null 2>&1; then
-        FBINK=$_fb
-        break
-    fi
-done
 KFONT=
-for _kf in /usr/java/lib/fonts/STHeitiMedium.ttf /usr/java/lib/fonts/STSongMedium.ttf "$ZD/fonts/DroidSansFallback.ttf"; do
-    [ -f "$_kf" ] && { KFONT=$_kf; break; }
-done
+if [ "${ZDROID_SHUTDOWN:-0}" != 1 ]; then
+    for _fb in "$ZD/bin/fbink" /mnt/us/koreader/fbink /mnt/us/libkh/bin/fbink; do
+        if [ -x "$_fb" ] && "$_fb" -e >/dev/null 2>&1; then
+            FBINK=$_fb
+            break
+        fi
+    done
+    for _kf in /usr/java/lib/fonts/STHeitiMedium.ttf /usr/java/lib/fonts/STSongMedium.ttf "$ZD/fonts/DroidSansFallback.ttf"; do
+        [ -f "$_kf" ] && { KFONT=$_kf; break; }
+    done
+fi
 
 # 日志（附单调 uptime）
 t() {
@@ -128,15 +130,17 @@ log: zdroid-kpw4/logs/start.log" 2>/dev/null || true
     done
 }
 
-# 兼容不同 BusyBox timeout 语法
+# 兼容不同 BusyBox timeout 语法（顶层一次探测并 export，避免每次子 shell 额外 fork）
+if [ -z "${_ZD_TMO:-}" ]; then
+    if timeout 5 true 2>/dev/null; then _ZD_TMO=new
+    elif timeout -t 5 true 2>/dev/null; then _ZD_TMO=old
+    else _ZD_TMO=none; fi
+    export _ZD_TMO
+fi
+
 zd_timeout() { # sec cmd...
     _ts=$1; shift
-    if [ -z "${_ZD_TMO:-}" ]; then
-        if timeout 5 true 2>/dev/null; then _ZD_TMO=new
-        elif timeout -t 5 true 2>/dev/null; then _ZD_TMO=old
-        else _ZD_TMO=none; fi
-    fi
-    case "$_ZD_TMO" in
+    case "${_ZD_TMO:-none}" in
         new) timeout "$_ts" "$@" ;;
         old) timeout -t "$_ts" "$@" ;;
         *)   "$@" ;;
@@ -154,12 +158,6 @@ zd_in() {
     _p=$(cat "$W/pid" 2>/dev/null)
     [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || return 1
     echo "chroot /proc/$_p/root"
-}
-
-adb_sh() {
-    _pref=$(zd_in) || return 1
-    ( zd_art_stack
-      $_pref /system/bin/sh -c "export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system; $*" )
 }
 
 adb_sh_t() { # sec cmd
