@@ -45,20 +45,24 @@ weread_umount_ns_tmpfs() {
     done
 }
 
-# 保护微信读书主进程（vdkeep memory cgroup + oom_score_adj=-500 + nice=-5）
+# 保护微信读书主进程（oom_score_adj=-500 + nice=-5；绝不锁 memory.swappiness=0，
+# 否则 512MB 下冷匿名页无法压进 zram0，会挤掉 82MB base.odex 页缓存引发主缺页颠簸死锁）
 weread_protect() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     _pids=$(pidof "$_pkg" 2>/dev/null)
     [ -n "$_pids" ] || return 0
+    # 兼容未重启设备从旧版热更新：解除旧 vdkeep cgroup 的 swappiness=0 锁定、迁回根 cgroup 并清理空目录
     _cg=/sys/fs/cgroup/memory/vdkeep
-    if [ -f /sys/fs/cgroup/memory/memory.swappiness ] && [ ! -d "$_cg" ]; then
-        mkdir "$_cg" 2>/dev/null && {
-            echo 0 > "$_cg/memory.swappiness" 2>/dev/null || true
-            echo 1 > "$_cg/memory.move_charge_at_immigrate" 2>/dev/null || true
-        }
+    if [ -d "$_cg" ]; then
+        echo "${VM_SWAPPINESS:-100}" > "$_cg/memory.swappiness" 2>/dev/null || true
+        if [ -w /sys/fs/cgroup/memory/cgroup.procs ]; then
+            for _pid in $_pids; do
+                echo "$_pid" > /sys/fs/cgroup/memory/cgroup.procs 2>/dev/null || true
+            done
+        fi
+        rmdir "$_cg" 2>/dev/null || true
     fi
     for _pid in $_pids; do
-        [ -d "$_cg" ] && { grep -qx "$_pid" "$_cg/cgroup.procs" 2>/dev/null || echo "$_pid" > "$_cg/cgroup.procs" 2>/dev/null || true; }
         [ -w "/proc/$_pid/oom_score_adj" ] && echo -500 > "/proc/$_pid/oom_score_adj" 2>/dev/null || true
         renice -n -5 -p "$_pid" >/dev/null 2>&1 || renice -5 "$_pid" >/dev/null 2>&1 || true
     done
@@ -226,6 +230,10 @@ weread_launch() {
             _lout=$(adb_sh_t 30 "monkey -p $_pkg -c android.intent.category.LAUNCHER 1" 2>&1 | tr '\r\n' ' ' | cut -c1-120)
             t "weread: monkey $_pkg -> $_lout" ;;
     esac
+    if [ -d "$X" ]; then
+        [ -f "$X/fg" ] || kfb_home_chown
+        printf '%s\n' "$_pkg" > "$X/fg" 2>/dev/null || true
+    fi
 }
 
 # Android boot_completed 后的首次初始化 + 拉起微信读书
@@ -282,7 +290,7 @@ weread_after_boot() {
 
     # 每次开机不持久的系统调优（纯原生 C 命令，不启 settings/am JVM，省 8–10 秒开机时间）
     kpw4_lmkd_tune
-    adb_sh_t 15 "service call activity 51 i32 ${PROC_LIMIT:-4}; service call trust 5; setprop pm.dexopt.install verify-at-runtime; setprop pm.dexopt.bg-dexopt verify-at-runtime" >/dev/null 2>&1 || true
+    adb_sh_t 15 "service call activity 51 i32 ${PROC_LIMIT:-2}; service call trust 5; setprop pm.dexopt.install verify-at-runtime; setprop pm.dexopt.bg-dexopt verify-at-runtime" >/dev/null 2>&1 || true
 
     # 检查并安装预置/拖入的微信读书 APK，并确保 $X/home 归属 ZDroidHome
     weread_install_pending_apks

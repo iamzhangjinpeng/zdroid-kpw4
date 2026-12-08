@@ -107,6 +107,7 @@ public class HomeActivity extends Activity {
             startService(new Intent(this, PanelTriggerService.class));
         } catch (Throwable ignored) {
         }
+        HostBridge.writeForegroundPkg("com.zdroid.home");
         updateClock();
         refreshStatus();
         populateShelf(false);
@@ -634,16 +635,22 @@ public class HomeActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_MAIN);
             i.addCategory(Intent.CATEGORY_LAUNCHER);
             i.setClassName(pkg, cls);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                    | Intent.FLAG_ACTIVITY_NO_ANIMATION);
             startActivity(i);
             overridePendingTransition(0, 0);
+            HostBridge.writeForegroundPkg(pkg);
         } catch (Throwable ignored) {
             try {
                 Intent fallback = getPackageManager().getLaunchIntentForPackage(pkg);
                 if (fallback != null) {
-                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                            | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                     startActivity(fallback);
                     overridePendingTransition(0, 0);
+                    HostBridge.writeForegroundPkg(pkg);
                 }
             } catch (Throwable ignored2) {
             }

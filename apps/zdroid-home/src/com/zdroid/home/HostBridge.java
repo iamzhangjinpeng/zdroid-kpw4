@@ -7,6 +7,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -29,6 +30,7 @@ public final class HostBridge {
     public static final String CMD_FIFO = CTL_DIR + "/cmd";
     public static final String STATUS_FILE = CTL_DIR + "/status";
     public static final String SETTINGS_FILE = KFB_DIR + "/settings";
+    public static final String FG_FILE = KFB_DIR + "/fg";
     public static final String CLEAN_RESULT_FILE = CTL_DIR + "/mini-clean.result";
     public static final String UNINSTALL_RESULT_FILE = CTL_DIR + "/uninstall.result";
     public static final String ACT_PANEL_FILE = HOME_DIR + "/act.panel";
@@ -86,6 +88,26 @@ public final class HostBridge {
 
     public static void sendCmd(final String cmd) {
         sendCmd(cmd, null);
+    }
+
+    public static void writeForegroundPkg(final String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        IO.execute(new Runnable() {
+            @Override
+            public void run() {
+                FileOutputStream fos = null;
+                try {
+                    fos = new FileOutputStream(FG_FILE, false);
+                    fos.write((pkg + "\n").getBytes(StandardCharsets.UTF_8));
+                    fos.flush();
+                } catch (Throwable ignored) {
+                } finally {
+                    if (fos != null) {
+                        try { fos.close(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        });
     }
 
     public static void sendCmd(final String cmd, final Runnable afterSend) {

@@ -24,7 +24,7 @@ status_write() {
         echo "wifi=${_wifi:-0}"
         echo "invert=${KFB_INVERT:-0}"
         echo "directboot=0"
-        echo "minibuild=kpw4-1.1"
+        echo "minibuild=kpw4-1.1.1"
         echo "memfree_mb=${_mem:-0}"
         echo "memavail_mb=${_mem:-0}"
         echo "diskfree_mb=${_disk:-0}"
@@ -173,9 +173,10 @@ wifi_powersave_tick() {
 vdmemd_start() {
     [ -x "$ZD/bin/vdmemd" ] && ! alive "$W/vdmemd.pid" || return 0
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _ex="${_pkg},com.zdroid.home"
     ( cd / && exec env VDMEMD_FREEZE=1 VDMEMD_PARASITE=1 \
-        VDMEMD_EXCLUDE="$_pkg" IDLE_FREEZE_EXCLUDE="$_pkg" \
-        "$ZD/bin/vdmemd" -w "$W" -x "$X" --touch-ts "$X/touch_ts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
+        VDMEMD_EXCLUDE="$_ex" IDLE_FREEZE_EXCLUDE="$_ex" \
+        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" --touch-ts "$X/touch_ts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
     echo $! > "$W/vdmemd.pid"
 }
 

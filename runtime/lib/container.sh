@@ -186,7 +186,7 @@ gestures_write() {
         echo "G_EDGE_THIRDS=0"
         echo "G_BACK_EXCLUDE=${WEREAD_PKG:-com.tencent.weread.eink}"
         echo "G_CORNERS=$_cs"
-        echo "BOOST_MS=${BOOST_MS:-420}"
+        echo "BOOST_MS=${BOOST_MS:-550}"
         echo "BOOST_KHZ=${BOOST_KHZ:-0}"
         echo "SCROLL_PX=20"
         echo "PASS_PX=12"
@@ -252,7 +252,7 @@ input_start() {
         [ -n "$_dev" ] && mknod "/dev/input/$_n" c "${_dev%%:*}" "${_dev#*:}" 2>/dev/null || true
     done
     chmod 666 "$KFB_TOUCH" ${KFB_KEYS_VIRT:+"$KFB_KEYS_VIRT"} 2>/dev/null || true
-    t "input: $_real -> $KFB_TOUCH (0ms window, boost=${BOOST_MS:-420}ms)"
+    t "input: $_real -> $KFB_TOUCH (0ms window, boost=${BOOST_MS:-550}ms)"
 }
 
 input_release() { alive "$W/input.pid" && kill -USR1 "$(cat "$W/input.pid")" 2>/dev/null || true; }
