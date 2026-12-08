@@ -264,6 +264,31 @@ cmd_listen() {
                   printf 'OK|%s|%s\n' "$_mb" "$_ts" > "$X/ctl/mini-clean.result.tmp" && chmod 644 "$X/ctl/mini-clean.result.tmp" \
                       && mv -f "$X/ctl/mini-clean.result.tmp" "$X/ctl/mini-clean.result"
                   status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
+            uninstall)
+                ( _upkg=$_a
+                  _ts=$(date +%s 2>/dev/null || echo 0)
+                  rm -f "$X/ctl/uninstall.result"
+                  if apk_is_user_pkg "$_upkg"; then
+                      t "daemon: uninstalling user package $_upkg"
+                      _ures=$(adb_sh_t 60 "pm uninstall $_upkg" 2>&1 || true)
+                      case "$_ures" in
+                          *Success*)
+                              t "daemon: uninstalled $_upkg OK"
+                              if [ "$_upkg" = "${WEREAD_PKG:-com.tencent.weread.eink}" ]; then
+                                  rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" 2>/dev/null || true
+                              fi
+                              printf 'OK|%s|%s\n' "$_upkg" "$_ts" > "$X/ctl/uninstall.result.tmp" ;;
+                          *)
+                              t "daemon: uninstall $_upkg FAILED: $(printf '%s' "$_ures" | tr '\r\n' ' ' | cut -c1-120)"
+                              printf 'ERR|%s|%s\n' "$_upkg" "$_ts" > "$X/ctl/uninstall.result.tmp" ;;
+                      esac
+                  else
+                      t "daemon: refused uninstall for non-user/invalid package '$_upkg'"
+                      printf 'ERR|%s|%s\n' "$_upkg" "$_ts" > "$X/ctl/uninstall.result.tmp"
+                  fi
+                  chmod 644 "$X/ctl/uninstall.result.tmp" 2>/dev/null || true
+                  mv -f "$X/ctl/uninstall.result.tmp" "$X/ctl/uninstall.result" 2>/dev/null || true
+                  status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
             aot)
                 ( ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
         esac

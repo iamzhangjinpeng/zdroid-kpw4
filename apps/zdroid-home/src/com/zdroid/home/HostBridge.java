@@ -24,6 +24,7 @@ public final class HostBridge {
     public static final String STATUS_FILE = CTL_DIR + "/status";
     public static final String SETTINGS_FILE = KFB_DIR + "/settings";
     public static final String CLEAN_RESULT_FILE = CTL_DIR + "/mini-clean.result";
+    public static final String UNINSTALL_RESULT_FILE = CTL_DIR + "/uninstall.result";
     public static final String ACT_PANEL_FILE = HOME_DIR + "/act.panel";
 
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(new ThreadFactory() {
@@ -54,6 +55,10 @@ public final class HostBridge {
 
     public interface CleanCallback {
         void onCleanResult(boolean ok, int freedMb);
+    }
+
+    public interface UninstallCallback {
+        void onUninstallResult(boolean ok, String pkg);
     }
 
     private HostBridge() {}
@@ -127,6 +132,44 @@ public final class HostBridge {
                     }
                 }
                 if (cb != null) cb.onCleanResult(false, 0);
+            }
+        });
+    }
+
+    public static void uninstallAppAsync(final String pkg, final UninstallCallback cb) {
+        if (pkg == null || pkg.isEmpty() || !pkg.matches("[A-Za-z0-9_.]+")) {
+            if (cb != null) cb.onUninstallResult(false, pkg);
+            return;
+        }
+        IO.execute(new Runnable() {
+            @Override
+            public void run() {
+                String prev = readFirstLine(UNINSTALL_RESULT_FILE);
+                long prevMod = new File(UNINSTALL_RESULT_FILE).lastModified();
+                writeFifo("uninstall " + pkg);
+
+                String okPrefix = "OK|" + pkg + "|";
+                String errPrefix = "ERR|" + pkg + "|";
+                long deadline = System.currentTimeMillis() + 20000L;
+                while (System.currentTimeMillis() < deadline) {
+                    sleepQuiet(250L);
+                    File f = new File(UNINSTALL_RESULT_FILE);
+                    if (!f.exists()) continue;
+                    String line = readFirstLine(UNINSTALL_RESULT_FILE);
+                    long mod = f.lastModified();
+                    if (line == null) continue;
+                    if (!line.equals(prev) || mod != prevMod) {
+                        if (line.startsWith(okPrefix)) {
+                            if (cb != null) cb.onUninstallResult(true, pkg);
+                            return;
+                        }
+                        if (line.startsWith(errPrefix)) {
+                            if (cb != null) cb.onUninstallResult(false, pkg);
+                            return;
+                        }
+                    }
+                }
+                if (cb != null) cb.onUninstallResult(false, pkg);
             }
         });
     }

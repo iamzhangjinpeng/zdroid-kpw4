@@ -123,7 +123,27 @@ weread_clean_cache() {
     echo "$_diff"
 }
 
-# 扫描 /mnt/us/zdroid-apks/*.apk 自动安装或升降级覆盖（支持 2.1.2 <-> 1.9.7 无缝切换，同名去重）
+# 从待安装 APK 精确解析包名（纯 Java AXML 解析，不依赖 aapt）
+apk_read_pkg() { # container_apk_path
+    _ap=$(adb_sh_t 15 "CLASSPATH=/system/priv-app/ZDroidHome/ZDroidHome.apk app_process /system/bin com.zdroid.home.ApkPkgReader '$1'" 2>/dev/null | tr -d '\r' | head -n 1)
+    case "$_ap" in
+        ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) echo "" ;;
+        *.*) echo "$_ap" ;;
+        *)   echo "" ;;
+    esac
+}
+
+# 判断包名是否为已安装的用户第三方应用（绝不触碰系统/核心包）
+apk_is_user_pkg() { # pkg
+    case "$1" in
+        ''|com.zdroid.home|com.veradroid.ime|android|com.android.*|.*|*.|*..*|*[!A-Za-z0-9_.]*) return 1 ;;
+        *.*) ;;
+        *)   return 1 ;;
+    esac
+    adb_sh_t 15 'pm list packages -3' 2>/dev/null | tr -d '\r' | grep -qx "package:$1"
+}
+
+# 扫描 /mnt/us/zdroid-apks/*.apk 自动安装或升降级覆盖（支持任意用户 App 精准降级，不误删微信读书）
 weread_install_pending_apks() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     for _dir in "$SYS/preinstall" /mnt/us/zdroid-apks /mnt/base-us/zdroid-apks; do
@@ -135,20 +155,30 @@ weread_install_pending_apks() {
             zd_splash "正在安装 $_bn …" 34
             adb_sh_t 15 'setprop pm.dexopt.install verify-at-runtime' >/dev/null 2>&1 || true
             cp -f "$_apk" "$SYS/data/local/tmp/zdinst.apk" || continue
+            _apk_pkg=$(apk_read_pkg /data/local/tmp/zdinst.apk)
             echo "$$" > "$W/installing"
             _res=$(adb_sh_t 300 'pm install -r -d -g /data/local/tmp/zdinst.apk' 2>&1 || true)
             case "$_res" in
                 *INSTALL_FAILED_VERSION_DOWNGRADE*|*INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
-                    t "weread: version downgrade/signature change, replacing $_pkg"
-                    adb_sh_t 60 "pm uninstall $_pkg" >/dev/null 2>&1 || true
-                    _res=$(adb_sh_t 300 'pm install -r -g /data/local/tmp/zdinst.apk' 2>&1 || true) ;;
+                    if [ -z "$_apk_pkg" ]; then
+                        _apk_pkg=$(printf '%s\n' "$_res" | sed -n 's/.*Package \([A-Za-z0-9_.]*\) .*/\1/p' | head -n 1)
+                    fi
+                    if [ -n "$_apk_pkg" ] && apk_is_user_pkg "$_apk_pkg"; then
+                        t "weread: version downgrade/signature change, replacing $_apk_pkg"
+                        adb_sh_t 60 "pm uninstall $_apk_pkg" >/dev/null 2>&1 || true
+                        _res=$(adb_sh_t 300 'pm install -r -g /data/local/tmp/zdinst.apk' 2>&1 || true)
+                    else
+                        t "weread: downgrade/signature mismatch for $_bn, target pkg '${_apk_pkg:-unknown}' not safe to auto-uninstall"
+                    fi ;;
             esac
             rm -f "$W/installing" "$SYS/data/local/tmp/zdinst.apk"
             case "$_res" in
                 *Success*)
-                    t "weread: installed $_bn OK"
-                    rm -f "$SYS/preinstall/$_bn" "/mnt/us/zdroid-apks/$_bn" "/mnt/base-us/zdroid-apks/$_bn" \
-                          "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" 2>/dev/null || true ;;
+                    t "weread: installed $_bn (${_apk_pkg:-unknown}) OK"
+                    rm -f "$SYS/preinstall/$_bn" "/mnt/us/zdroid-apks/$_bn" "/mnt/base-us/zdroid-apks/$_bn" 2>/dev/null || true
+                    if [ -z "$_apk_pkg" ] || [ "$_apk_pkg" = "$_pkg" ]; then
+                        rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" 2>/dev/null || true
+                    fi ;;
                 *)
                     t "weread: install $_bn FAILED: $(printf '%s' "$_res" | tr '\r\n' ' ' | cut -c1-160)"
                     mv -f "$_apk" "$_apk.failed" 2>/dev/null || true ;;

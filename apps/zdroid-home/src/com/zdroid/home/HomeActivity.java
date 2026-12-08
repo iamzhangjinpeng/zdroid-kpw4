@@ -1,13 +1,16 @@
 package com.zdroid.home;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -19,6 +22,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -60,6 +65,10 @@ public class HomeActivity extends Activity {
     private TextView mCountView;
     private TextView mBtnKindle;
     private GridLayout mGrid;
+    private Dialog mUninstallDialog;
+    private boolean mUninstalling = false;
+    private String mDefaultCountText = "ZDroid KPW4";
+    private Runnable mResetCountRunnable;
     private float mDensity = 2.0f;
 
     @Override
@@ -87,6 +96,15 @@ public class HomeActivity extends Activity {
         updateClock();
         refreshStatus();
         populateShelf();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mResetCountRunnable != null) {
+            mHandler.removeCallbacks(mResetCountRunnable);
+        }
+        dismissUninstallDialog();
+        super.onDestroy();
     }
 
     @Override
@@ -252,7 +270,12 @@ public class HomeActivity extends Activity {
             }
         });
 
-        mCountView.setText("共 " + apps.size() + " 个应用 · ZDroid KPW4");
+        mDefaultCountText = apps.isEmpty()
+                ? "共 0 个应用 · ZDroid KPW4"
+                : "共 " + apps.size() + " 个应用 · 长按卸载";
+        if (!mUninstalling) {
+            mCountView.setText(mDefaultCountText);
+        }
 
         if (apps.isEmpty()) {
             TextView empty = new TextView(this);
@@ -282,18 +305,29 @@ public class HomeActivity extends Activity {
             final ResolveInfo ri = apps.get(idx);
             final String pkg = ri.activityInfo.packageName;
             final String cls = ri.activityInfo.name;
-            String label = String.valueOf(ri.loadLabel(pm));
-            if (WEREAD_PKG.equals(pkg)) {
-                label = "微信读书";
-            }
+            final boolean isWeRead = WEREAD_PKG.equals(pkg);
+            final String appLabel = isWeRead ? "微信读书" : String.valueOf(ri.loadLabel(pm));
+            final boolean isUserApp = (ri.activityInfo.applicationInfo != null)
+                    && ((ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) == 0);
 
-            View card = buildBookCard(pm, ri, label, WEREAD_PKG.equals(pkg), cardW, cardH, monoFilter);
+            View card = buildBookCard(pm, ri, appLabel, isWeRead, cardW, cardH, monoFilter);
             card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    launchApp(pkg, cls);
+                    if (!mUninstalling) {
+                        launchApp(pkg, cls);
+                    }
                 }
             });
+            if (isUserApp) {
+                card.setOnLongClickListener(new View.OnLongClickListener() {
+                    @Override
+                    public boolean onLongClick(View v) {
+                        showUninstallDialog(pkg, appLabel, isWeRead);
+                        return true;
+                    }
+                });
+            }
 
             int col = idx % COLS;
             int row = idx / COLS;
@@ -380,6 +414,136 @@ public class HomeActivity extends Activity {
         card.addView(sub);
 
         return card;
+    }
+
+    private void dismissUninstallDialog() {
+        if (mUninstallDialog != null) {
+            try {
+                if (mUninstallDialog.isShowing()) {
+                    mUninstallDialog.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+            mUninstallDialog = null;
+        }
+    }
+
+    private void showUninstallDialog(final String pkg, final String label, boolean isWeRead) {
+        if (mUninstalling || isFinishing()) return;
+        dismissUninstallDialog();
+
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dlg.setCanceledOnTouchOutside(true);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(2), 0xFF111111);
+        card.setBackground(bg);
+
+        TextView title = new TextView(this);
+        title.setText("卸载应用");
+        title.setTextColor(0xFF111111);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(title);
+
+        View sep = makeDivider(0xFFCCCCCC, dp(1));
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        sepLp.setMargins(0, dp(10), 0, dp(12));
+        card.addView(sep, sepLp);
+
+        TextView msg = new TextView(this);
+        String body = isWeRead
+                ? "确定要卸载「" + label + "」吗？\n本地登录态与离线书籍将被清除（云端书架重新登录后自动同步）。"
+                : "确定要卸载「" + label + "」吗？\n该应用的本地数据将被清除，此操作不可撤销。";
+        msg.setText(body);
+        msg.setTextColor(0xFF222222);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        msg.setLineSpacing(dp(4), 1.0f);
+        card.addView(msg);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.setMargins(0, dp(18), 0, 0);
+
+        TextView btnCancel = makeBottomButton("取消", false);
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissUninstallDialog();
+            }
+        });
+        btnRow.addView(btnCancel, new LinearLayout.LayoutParams(0, dp(42), 1.0f));
+        btnRow.addView(makeHSpacer(dp(12)));
+
+        TextView btnConfirm = makeBottomButton("确认卸载", true);
+        btnConfirm.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissUninstallDialog();
+                startUninstall(pkg, label);
+            }
+        });
+        btnRow.addView(btnConfirm, new LinearLayout.LayoutParams(0, dp(42), 1.0f));
+        card.addView(btnRow, rowLp);
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int dlgW = Math.min(dp(320), dm.widthPixels - dp(48));
+        dlg.setContentView(card, new ViewGroup.LayoutParams(dlgW, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            win.setDimAmount(0f);
+            win.setWindowAnimations(0);
+            win.setLayout(dlgW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        mUninstallDialog = dlg;
+        dlg.show();
+    }
+
+    private void startUninstall(final String pkg, final String label) {
+        if (mUninstalling) return;
+        mUninstalling = true;
+        if (mResetCountRunnable != null) {
+            mHandler.removeCallbacks(mResetCountRunnable);
+        }
+        mCountView.setText("正在卸载「" + label + "」…");
+
+        HostBridge.uninstallAppAsync(pkg, new HostBridge.UninstallCallback() {
+            @Override
+            public void onUninstallResult(final boolean ok, String targetPkg) {
+                mHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        mUninstalling = false;
+                        if (isFinishing()) return;
+                        populateShelf();
+                        refreshStatus();
+                        mCountView.setText(ok ? "已卸载「" + label + "」" : "卸载「" + label + "」失败");
+                        mResetCountRunnable = new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!mUninstalling && !isFinishing()) {
+                                    mCountView.setText(mDefaultCountText);
+                                }
+                            }
+                        };
+                        mHandler.postDelayed(mResetCountRunnable, 3000L);
+                    }
+                });
+            }
+        });
     }
 
     private void launchApp(String pkg, String cls) {
