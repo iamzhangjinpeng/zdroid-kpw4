@@ -10,6 +10,11 @@
 {
 trap '' PIPE
 ZD=/mnt/base-us/zdroid-kpw4
+if [ ! -f "$ZD/runtime/lib/core.sh" ] || [ ! -f "$ZD/runtime/lib/container.sh" ] || [ ! -f "$ZD/runtime/lib/sleep.sh" ]; then
+    command -v eips >/dev/null 2>&1 && { eips -c >/dev/null 2>&1; eips 1 3 "ZDroid KPW4 is not installed yet." >/dev/null 2>&1; }
+    sleep 5
+    exit 1
+fi
 . "$ZD/runtime/lib/core.sh"
 . "$ZD/runtime/lib/container.sh"
 . "$ZD/runtime/lib/sleep.sh"
@@ -39,24 +44,35 @@ if ! alive "$W/pid" || [ ! -f "$W/booted" ]; then
     exit 1
 fi
 
+if alive "$W/aot.pid"; then
+    show_msg "热点编译已在后台运行中，请勿重复点击…"
+    sleep 4
+    exit 0
+fi
+
 _orig_ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null || echo 0)
 lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
 
 _was_frozen=0
-if [ -f "$W/frozen" ]; then
-    _was_frozen=1
-    touch "$X/ctl/sleep" 2>/dev/null || true
-    android_thaw
-    sleep 1
-fi
-
+_cleaned=0
 cleanup() {
+    [ "$_cleaned" = 1 ] && return 0
+    _cleaned=1
     if [ "$_was_frozen" = 1 ] && alive "$W/pid"; then
         android_freeze >/dev/null 2>&1 || true
     fi
     lipc-set-prop -i com.lab126.powerd preventScreenSaver "${_orig_ps:-0}" 2>/dev/null || true
 }
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM HUP
 trap cleanup EXIT
+
+if [ -f "$W/frozen" ]; then
+    _was_frozen=1
+    touch "$X/ctl/sleep" 2>/dev/null || true
+    android_thaw_staged 3
+    sleep 1
+fi
 
 _before=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | awk '/compiler-filter:/{print $2}')
 show_msg "正在为微信读书进行热点编译 (speed-profile)…
@@ -65,7 +81,9 @@ show_msg "正在为微信读书进行热点编译 (speed-profile)…
 请勿操作，约需 30–90 秒（全程防休眠）"
 
 _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
-if ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile >>"$LOG" 2>&1; then
+_rc=0
+ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile >>"$LOG" 2>&1 || _rc=$?
+if [ "$_rc" -eq 0 ]; then
     _t1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     _st=$(ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null)
     show_msg "热点编译完成！（耗时 $((_t1 - _t0)) 秒）
@@ -73,6 +91,8 @@ if ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile >>"$LOG" 2>&1; then
 $_st
 
 现在点 ZDroid WeRead 即可体验更快翻页！"
+elif [ "$_rc" -eq 2 ]; then
+    show_msg "热点编译已在后台运行中，请稍候完成。"
 else
     show_msg "热点编译未完成或失败
 

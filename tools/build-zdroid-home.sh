@@ -12,7 +12,7 @@ KEYSTORE="${ZDROID_KEYSTORE:-$REPO/out/zdroid-home.keystore}"
 # Auto-detect Android SDK
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$SDK" ]; then
-    for _cand in /opt/homebrew/share/android-commandlinetools "$HOME/Library/Android/sdk" /usr/local/share/android-commandlinetools; do
+    for _cand in /opt/homebrew/share/android-commandlinetools "$HOME/Library/Android/sdk" /usr/local/share/android-commandlinetools "$HOME/Android/Sdk" /opt/android-sdk; do
         [ -d "$_cand/build-tools" ] && { SDK="$_cand"; break; }
     done
 fi
@@ -42,18 +42,16 @@ mkdir -p "$BUILD_DIR/res_flat" "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR
     --java "$BUILD_DIR/gen" \
     "$BUILD_DIR/res_flat/res.zip"
 
-# 2. Compile Java 8 bytecode (100% compatible with Android 7.1 ART/d8)
-find "$APP_DIR/src" "$BUILD_DIR/gen" -name '*.java' > "$BUILD_DIR/sources.txt"
+# 2. Compile Java 8 bytecode (100% compatible with Android 7.1 ART/d8; quote paths for spaces)
+find "$APP_DIR/src" "$BUILD_DIR/gen" -name '*.java' -exec printf '"%s"\n' {} + > "$BUILD_DIR/sources.txt"
 javac -encoding UTF-8 -source 8 -target 8 \
     -Xlint:-options \
     -classpath "$PLAT_JAR" \
     -d "$BUILD_DIR/classes" \
     @"$BUILD_DIR/sources.txt"
 
-# 3. Dex to API 25 bytecode
-CLASSES=$(find "$BUILD_DIR/classes" -name '*.class')
-# shellcheck disable=SC2086
-"$BT_DIR/d8" --min-api 25 --lib "$PLAT_JAR" --output "$BUILD_DIR/dex" $CLASSES
+# 3. Dex to API 25 bytecode (space-safe invocation)
+find "$BUILD_DIR/classes" -name '*.class' -exec "$BT_DIR/d8" --min-api 25 --lib "$PLAT_JAR" --output "$BUILD_DIR/dex" {} +
 
 # 4. Pack classes.dex into APK
 ( cd "$BUILD_DIR/dex" && zip -q -u "$BUILD_DIR/unaligned.apk" classes.dex )

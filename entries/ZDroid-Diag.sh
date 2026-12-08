@@ -11,36 +11,46 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 export PATH
 
 ZD=/mnt/base-us/zdroid-kpw4
+case "$(stat -f -c %T /mnt/base-us 2>/dev/null || true)" in
+    vfat|msdos|exfat) mount -o remount,exec /mnt/base-us 2>/dev/null || true ;;
+esac
 FBINK=
-for _fb in "$ZD/bin/fbink" /mnt/us/koreader/fbink /mnt/us/libkh/bin/fbink; do
-    [ -x "$_fb" ] && "$_fb" -e >/dev/null 2>&1 && { FBINK=$_fb; break; }
-done
+trap 'rm -f /tmp/zd-diag-fbink 2>/dev/null || true' EXIT
+if [ -f "$ZD/bin/fbink" ] && cp -f "$ZD/bin/fbink" /tmp/zd-diag-fbink 2>/dev/null; then
+    chmod 755 /tmp/zd-diag-fbink 2>/dev/null || true
+    /tmp/zd-diag-fbink -e >/dev/null 2>&1 && FBINK=/tmp/zd-diag-fbink
+fi
+if [ -z "$FBINK" ]; then
+    for _fb in "$ZD/bin/fbink" /mnt/us/koreader/fbink /mnt/us/libkh/bin/fbink; do
+        [ -x "$_fb" ] && "$_fb" -e >/dev/null 2>&1 && { FBINK=$_fb; break; }
+    done
+fi
 KFONT=
 for _kf in /usr/java/lib/fonts/STHeitiMedium.ttf /usr/java/lib/fonts/STSongMedium.ttf; do
     [ -f "$_kf" ] && { KFONT=$_kf; break; }
 done
 
-show_msg() {
+show_msg() { # zh [ascii_fallback]
     if [ -x "$FBINK" ] && [ -n "$KFONT" ]; then
         "$FBINK" -q -c -m -M -t "regular=$KFONT,px=32" "$1" 2>/dev/null && return 0
     fi
-    command -v eips >/dev/null 2>&1 && { eips -c >/dev/null 2>&1; eips 1 3 "$1" >/dev/null 2>&1; }
+    command -v eips >/dev/null 2>&1 && { eips -c >/dev/null 2>&1; eips 1 3 "${2:-$1}" >/dev/null 2>&1; }
 }
 
 if [ ! -f "$ZD/tools/diag-kpw4.sh" ]; then
-    show_msg "未找到 diag-kpw4.sh，请先安装 ZDroid KPW4"
+    show_msg "未找到 diag-kpw4.sh，请先安装 ZDroid KPW4" "ZDroid KPW4 diag tool not found"
     sleep 6
     exit 1
 fi
 
-show_msg "正在导出 ZDroid 诊断日志，请稍候…"
+show_msg "正在导出 ZDroid 诊断日志，请稍候…" "Exporting ZDroid diagnostics..."
 _out=$(ZD="$ZD" sh "$ZD/tools/diag-kpw4.sh" --dump 2>&1 || true)
 show_msg "诊断日志已导出！
 
 插 USB 打开 zdroid-kpw4/logs/
 查看最新的 diag-*.txt
 
-$_out"
+$_out" "Diagnostics exported to zdroid-kpw4/logs/"
 sleep 6
 exit 0
 }

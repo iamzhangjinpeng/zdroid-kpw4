@@ -59,7 +59,13 @@ verify_manifest() {
     done < "$MANIFEST"
     echo "[assets] verify summary: ok=$_ok missing=$_miss diff=$_diff"
     [ "$_miss" = 0 ] || return 1
-    [ "$_diff" = 0 ] || echo "[assets] NOTE: SHA-256 differs from reference MANIFEST (normal if extracted from a newer upstream release)."
+    if [ "$_diff" != 0 ]; then
+        if [ "${1:-}" = strict ]; then
+            echo "[assets] ERROR: SHA-256 mismatch detected."
+            return 1
+        fi
+        echo "[assets] NOTE: SHA-256 differs from reference MANIFEST (normal if extracted from a newer upstream release)."
+    fi
     return 0
 }
 
@@ -79,12 +85,14 @@ while [ $# -ge 1 ]; do
 done
 
 if [ "$DO_VERIFY" = 1 ] && [ -z "$MINI_TAR" ] && [ -z "$LEGACY_ARC" ]; then
-    verify_manifest
+    verify_manifest strict
     exit $?
 fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/zdroid-assets.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP"; exit 130' INT
+trap 'rm -rf "$TMP"; exit 143' TERM HUP
 
 if [ -n "$MINI_TAR" ]; then
     [ -f "$MINI_TAR" ] || { echo "[assets] file not found: $MINI_TAR"; exit 1; }
@@ -143,7 +151,7 @@ if [ -n "$LEGACY_ARC" ]; then
         tar -xzf "$_ltar" -C "$TMP/legacy"
         _rdir=$(find "$TMP/legacy" -maxdepth 3 -type d -name rootfs | head -n 1)
         [ -n "$_rdir" ] || { echo "[assets] could not locate rootfs inside $_ltar"; exit 1; }
-        tar -czf "$ASSETS/rootfs/kpw4-rootfs.tar.gz" -C "$_rdir" .
+        tar --format=ustar -czf "$ASSETS/rootfs/kpw4-rootfs.tar.gz" -C "$_rdir" .
     fi
     echo "[assets] prepared assets/rootfs/kpw4-rootfs.tar.gz."
 fi

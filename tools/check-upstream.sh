@@ -35,11 +35,9 @@ check_one() { # remote local_branch label filter_regex
 
     if [ "$DO_FETCH" = 1 ]; then
         echo "  -> fetching $_rem/main ..."
-        if ! git fetch --depth=50 "$_rem" main 2>/dev/null; then
-            if ! git fetch "$_rem" main; then
-                echo "  ! fetch failed for $_rem (network/proxy issue)"
-                return 0
-            fi
+        if ! git fetch "$_rem" main; then
+            echo "  ! fetch failed for $_rem (network/proxy issue)"
+            return 0
         fi
     fi
 
@@ -73,9 +71,16 @@ check_one() { # remote local_branch label filter_regex
     fi
 
     if [ "$DO_SYNC" = 1 ]; then
-        echo
-        echo "  -> updating local branch '$_br' -> $_rem/main"
-        git branch -f "$_br" "$_rem/main"
+        _cur_br=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+        if [ "$_cur_br" = "$_br" ]; then
+            echo "  ! skip updating '$_br' because it is currently checked out"
+        elif git merge-base --is-ancestor "$_br" "$_rem/main" 2>/dev/null || ! git rev-parse --verify "$_br" >/dev/null 2>&1; then
+            echo
+            echo "  -> fast-forwarding local branch '$_br' -> $_rem/main"
+            git branch -f "$_br" "$_rem/main"
+        else
+            echo "  ! local '$_br' diverged from $_rem/main; update manually if intended"
+        fi
     else
         echo
         echo "  Tip: inspect diff with:"

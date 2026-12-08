@@ -57,12 +57,14 @@ case "$MODE" in
     --stage-usb)
         [ -n "$TARGET" ] && [ -d "$TARGET" ] || { echo "Error: mount point '$TARGET' not found"; exit 1; }
         check_syntax
-        [ -f "$REPO/assets/rootfs/kpw4-rootfs.tar.gz" ] || { echo "Error: missing $REPO/assets/rootfs/kpw4-rootfs.tar.gz"; exit 1; }
+        [ -d "$REPO/assets/bin" ] && [ -d "$REPO/assets/kmod" ] && [ -f "$REPO/assets/rootfs/kpw4-rootfs.tar.gz" ] \
+            || { echo "Error: incomplete assets/ under $REPO (extract release tarball or run prepare-assets.sh first)"; exit 1; }
         _dst="$TARGET/zdroid-kpw4-src"
         mkdir -p "$_dst" "$TARGET/zdroid-apks" "$TARGET/documents"
         rm -rf "$_dst/runtime" "$_dst/config" "$_dst/entries" "$_dst/installer" "$_dst/tools" "$_dst/assets"
         cp -R "$REPO/runtime" "$REPO/config" "$REPO/entries" "$REPO/installer" "$REPO/tools" "$REPO/assets" "$REPO/LICENSE" "$_dst/"
         cp -f "$REPO/entries/ZDroid-Install.sh" "$TARGET/documents/ZDroid-Install.sh"
+        find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         echo "[deploy] staged standalone offline bundle (including KPW4 assets/) to $_dst"
         echo "[deploy] installed bookshelf installer: $TARGET/documents/ZDroid-Install.sh"
@@ -75,13 +77,12 @@ case "$MODE" in
         _dst="$TARGET/zdroid-kpw4"
         _bak="$_dst/backup.prev"
         rm -rf "$_bak"
-        mkdir -p "$_bak"
+        mkdir -p "$_bak" "$_dst/config" "$_dst/entries" "$_dst/tools"
         [ -d "$_dst/runtime" ] && cp -R "$_dst/runtime" "$_bak/"
         [ -d "$_dst/config" ] && cp -R "$_dst/config" "$_bak/"
         rm -rf "$_dst/runtime"
         cp -R "$REPO/runtime" "$_dst/runtime"
         cp -f "$REPO/config/zdroid.conf" "$_dst/config/zdroid.conf"
-        mkdir -p "$_dst/entries" "$_dst/tools"
         cp -f "$REPO/entries/"*.sh "$_dst/entries/"
         for _e in ZDroid-WeRead.sh ZDroid-Diag.sh; do
             [ -f "$REPO/entries/$_e" ] && cp -f "$REPO/entries/$_e" "$TARGET/documents/$_e" 2>/dev/null || true
@@ -90,6 +91,7 @@ case "$MODE" in
             [ -f "$TARGET/documents/$_e" ] && [ -f "$REPO/entries/$_e" ] \
                 && cp -f "$REPO/entries/$_e" "$TARGET/documents/$_e" 2>/dev/null || true
         done
+        find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         cp -f "$REPO/tools/diag-kpw4.sh" "$_dst/tools/diag-kpw4.sh"
         echo "[deploy] updated $_dst (previous version backed up to $_bak)" ;;
@@ -97,14 +99,14 @@ case "$MODE" in
         [ -n "$TARGET" ] || usage
         check_syntax
         echo "[deploy] syncing runtime/config/entries to $TARGET:/mnt/base-us/zdroid-kpw4 ..."
-        ssh "$TARGET" 'mkdir -p /mnt/base-us/zdroid-kpw4/backup.prev /mnt/base-us/zdroid-kpw4/tools /mnt/base-us/zdroid-kpw4/entries && rm -rf /mnt/base-us/zdroid-kpw4/backup.prev/* && cp -a /mnt/base-us/zdroid-kpw4/runtime /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/backup.prev/ 2>/dev/null || true'
-        tar -cf - -C "$REPO" runtime config/zdroid.conf entries tools/diag-kpw4.sh \
-            | ssh "$TARGET" 'tar -xf - -C /mnt/base-us/zdroid-kpw4 && chmod 755 /mnt/base-us/zdroid-kpw4/runtime/*.sh /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/base-us/zdroid-kpw4/tools/*.sh && cp -f /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/us/documents/ 2>/dev/null || true'
+        ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4 ]; mkdir -p /mnt/base-us/zdroid-kpw4/backup.prev /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/tools /mnt/base-us/zdroid-kpw4/entries; rm -rf /mnt/base-us/zdroid-kpw4/backup.prev/*; [ -d /mnt/base-us/zdroid-kpw4/runtime ] && cp -rf /mnt/base-us/zdroid-kpw4/runtime /mnt/base-us/zdroid-kpw4/backup.prev/; [ -d /mnt/base-us/zdroid-kpw4/config ] && cp -rf /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/backup.prev/'
+        tar --format=ustar -cf - -C "$REPO" runtime config/zdroid.conf entries tools/diag-kpw4.sh \
+            | ssh "$TARGET" 'set -e; tar -xf - -C /mnt/base-us/zdroid-kpw4; chmod 755 /mnt/base-us/zdroid-kpw4/runtime/*.sh /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/base-us/zdroid-kpw4/tools/*.sh 2>/dev/null || true; for _e in ZDroid-WeRead.sh ZDroid-Diag.sh; do [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done; for _e in ZDroid-Stop.sh ZDroid-AOT.sh ZDroid-Install.sh; do [ -f "/mnt/us/documents/$_e" ] && [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done'
         echo "[deploy] SSH deploy complete. Changes take effect on next restart (or run zdroid-stop.sh && zdroid-start.sh)." ;;
     --rollback-ssh)
         [ -n "$TARGET" ] || usage
         echo "[deploy] rolling back $TARGET:/mnt/base-us/zdroid-kpw4 from backup.prev ..."
-        ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/backup.prev/runtime ]; rm -rf /mnt/base-us/zdroid-kpw4/runtime && cp -a /mnt/base-us/zdroid-kpw4/backup.prev/runtime /mnt/base-us/zdroid-kpw4/ && [ -f /mnt/base-us/zdroid-kpw4/backup.prev/config/zdroid.conf ] && cp -f /mnt/base-us/zdroid-kpw4/backup.prev/config/zdroid.conf /mnt/base-us/zdroid-kpw4/config/zdroid.conf'
+        ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/backup.prev/runtime ]; rm -rf /mnt/base-us/zdroid-kpw4/runtime.restore; cp -rf /mnt/base-us/zdroid-kpw4/backup.prev/runtime /mnt/base-us/zdroid-kpw4/runtime.restore; rm -rf /mnt/base-us/zdroid-kpw4/runtime; mv /mnt/base-us/zdroid-kpw4/runtime.restore /mnt/base-us/zdroid-kpw4/runtime; if [ -f /mnt/base-us/zdroid-kpw4/backup.prev/config/zdroid.conf ]; then mkdir -p /mnt/base-us/zdroid-kpw4/config; cp -f /mnt/base-us/zdroid-kpw4/backup.prev/config/zdroid.conf /mnt/base-us/zdroid-kpw4/config/zdroid.conf; fi'
         echo "[deploy] rollback complete." ;;
     *)
         usage ;;

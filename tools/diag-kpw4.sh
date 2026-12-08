@@ -8,6 +8,11 @@ ZD=${ZD:-/mnt/base-us/zdroid-kpw4}
 SYS=/mnt/base-us/system/zdroid-kpw4
 W=/dev/shm/zdroid-kpw4
 PKG=com.tencent.weread.eink
+if [ -f "$ZD/runtime/lib/core.sh" ]; then
+    . "$ZD/runtime/lib/core.sh"
+    zd_load_conf 2>/dev/null || true
+    PKG=${WEREAD_PKG:-com.tencent.weread.eink}
+fi
 
 DUMP=0
 [ "${1:-}" = "--dump" ] && DUMP=1
@@ -65,7 +70,7 @@ run_overview() {
     echo
 
     echo "--- 4. WeRead AOT & Storage ---"
-    if [ -x "$ZD/runtime/zdroid-aot.sh" ]; then
+    if [ -f "$ZD/runtime/zdroid-aot.sh" ]; then
         ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | sed 's/^/  /'
     fi
     df -h /mnt/base-us "$SYS" 2>/dev/null | sed 's/^/  /'
@@ -84,9 +89,26 @@ OUT="$ZD/logs/diag-$(date '+%Y%m%d-%H%M%S').txt"
 
 # 若系统盘未挂载（例如 KINDLE_UI=stop 彻底退出后在书架点诊断），临时挂载读取日志与 dropbox 崩溃记录后再安全卸载
 _diag_mnt=0
+_did_thaw=0
+_diag_cleaned=0
+diag_cleanup() {
+    [ "$_diag_cleaned" = 1 ] && return 0
+    _diag_cleaned=1
+    if [ "$_did_thaw" = 1 ]; then
+        android_freeze >/dev/null 2>&1 || true
+        _did_thaw=0
+    fi
+    if [ "$_diag_mnt" = 1 ]; then
+        storage_umount >/dev/null 2>&1 || true
+        _diag_mnt=0
+    fi
+}
+trap 'diag_cleanup; exit 130' INT
+trap 'diag_cleanup; exit 143' TERM HUP
+trap diag_cleanup EXIT
+
 if ! grep -q " $SYS " /proc/mounts 2>/dev/null && [ -f /mnt/base-us/zdroid-kpw4-sys.img ]; then
-    . "$ZD/runtime/lib/core.sh" 2>/dev/null || true
-    storage_mount >/dev/null 2>&1 && _diag_mnt=1 || true
+    command -v storage_mount >/dev/null 2>&1 && storage_mount >/dev/null 2>&1 && _diag_mnt=1 || true
 fi
 
 {
@@ -127,8 +149,8 @@ fi
         done
     fi
     if [ -f "$SYS/data/anr/traces.txt" ]; then
-        echo "[anr/traces.txt WeRead main thread]"
-        awk '/^----- pid /{p=0} /Cmd line: com\.tencent\.weread\.eink/{p=1} p && /^"main" /{m=1} p && m{print; c++; if(c>=45){exit}}' "$SYS/data/anr/traces.txt" 2>/dev/null || true
+        echo "[anr/traces.txt $PKG main thread]"
+        awk -v pkg="$PKG" '/^----- pid /{p=0} index($0, "Cmd line: " pkg) > 0{p=1} p && /^"main" /{m=1} p && m{print; c++; if(c>=45){exit}}' "$SYS/data/anr/traces.txt" 2>/dev/null || true
         echo
     fi
     for _tf in $(ls -t "$SYS/data/tombstones"/tombstone_* 2>/dev/null | head -n 2); do
@@ -140,23 +162,30 @@ fi
 
     _cp=$(cat "$W/pid" 2>/dev/null || true)
     if [ -n "$_cp" ] && kill -0 "$_cp" 2>/dev/null; then
-        _did_thaw=0
         if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
-            _did_thaw=1
-            . "$ZD/runtime/lib/core.sh" 2>/dev/null || true
-            . "$ZD/runtime/lib/container.sh" 2>/dev/null || true
-            . "$ZD/runtime/lib/sleep.sh" 2>/dev/null || true
+            [ -f "$ZD/runtime/lib/container.sh" ] && . "$ZD/runtime/lib/container.sh"
+            [ -f "$ZD/runtime/lib/sleep.sh" ] && . "$ZD/runtime/lib/sleep.sh"
             touch "$W/kfb/ctl/sleep" 2>/dev/null || true
-            android_thaw >/dev/null 2>&1 || true
-            usleep 400000 2>/dev/null || sleep 1
+            if command -v android_thaw >/dev/null 2>&1 && android_thaw >/dev/null 2>&1; then
+                _did_thaw=1
+                usleep 400000 2>/dev/null || sleep 1
+            fi
         fi
+        _run_lc() {
+            if command -v zd_timeout >/dev/null 2>&1; then
+                zd_timeout 10 "$@"
+            else
+                "$@"
+            fi
+        }
         echo "[logcat -b crash]"
-        chroot "/proc/$_cp/root" /system/bin/logcat -b crash -d -v threadtime 2>&1 | tail -n 80 || true
+        _run_lc chroot "/proc/$_cp/root" /system/bin/logcat -b crash -d -v threadtime 2>&1 | tail -n 80 || true
         echo
         echo "[logcat -d tail]"
-        chroot "/proc/$_cp/root" /system/bin/logcat -d -v threadtime 2>&1 | grep -E 'weread|ActivityManager|AndroidRuntime|FATAL|ANR|lmkd|lowmemorykiller|SIGSEGV|SIGILL|SIGABRT' | tail -n 80 || true
+        _run_lc chroot "/proc/$_cp/root" /system/bin/logcat -d -v threadtime 2>&1 | grep -E 'weread|ActivityManager|AndroidRuntime|FATAL|ANR|lmkd|lowmemorykiller|SIGSEGV|SIGILL|SIGABRT' | tail -n 80 || true
         if [ "$_did_thaw" = 1 ]; then
             android_freeze >/dev/null 2>&1 || true
+            _did_thaw=0
         fi
     else
         echo "  (container not running; logcat skipped, see dropbox/tombstones above)"
@@ -167,8 +196,6 @@ fi
     dmesg 2>/dev/null | tail -n 50 || true
 } > "$OUT" 2>&1
 
-if [ "$_diag_mnt" = 1 ]; then
-    storage_umount >/dev/null 2>&1 || true
-fi
+diag_cleanup
 sync 2>/dev/null || true
 echo "[diag] exported full report to: $OUT ($(wc -c < "$OUT" 2>/dev/null | tr -d ' ') bytes)"
