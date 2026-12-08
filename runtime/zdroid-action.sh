@@ -34,7 +34,7 @@ badge() { # ms pos icon text
     fifo_put "BADGE $1 $2 $3 $4"
 }
 hint() {
-    [ "${GESTURE_HINT:-all}" = all ] && badge 800 "$POS" "$1" "$2"
+    [ "${GESTURE_HINT:-off}" = all ] && badge 800 "$POS" "$1" "$2"
     return 0
 }
 
@@ -61,7 +61,7 @@ frontlight_step() { # + | -
     _cur=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
     _max=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null)
     [ -n "$_cur" ] && [ -n "$_max" ] || return 0
-    [ "$1" = "+" ] && _n=$((_cur + 2)) || _n=$((_cur - 2))
+    [ "$1" = "+" ] && _n=$((_cur + 1)) || _n=$((_cur - 1))
     [ "$(lipc-get-prop "$_p" flAuto 2>/dev/null)" = 1 ] && lipc-set-prop -i "$_p" flAuto 0 2>/dev/null || true
     [ "$_n" -lt 0 ] && _n=0
     [ "$_n" -gt "$_max" ] && _n=$_max
@@ -93,7 +93,10 @@ run_action() {
                 send_cmd panel
             else
                 hint panel "PANEL|控制面板"
-                : > "$X/ctl/.act.panel.$$" 2>/dev/null && mv -f "$X/ctl/.act.panel.$$" "$X/ctl/act.panel" 2>/dev/null || true
+                if [ -d "$X/home" ]; then
+                    : > "$X/home/.act.panel.$$" 2>/dev/null && chmod 644 "$X/home/.act.panel.$$" 2>/dev/null \
+                        && mv -f "$X/home/.act.panel.$$" "$X/home/act.panel" 2>/dev/null || true
+                fi
                 send_cmd panel
             fi ;;
         clear|refresh)

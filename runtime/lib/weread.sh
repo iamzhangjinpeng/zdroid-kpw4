@@ -249,20 +249,14 @@ weread_after_boot() {
     kpw4_lmkd_tune
     adb_sh_t 15 "service call activity 51 i32 ${PROC_LIMIT:-4}; service call trust 5; setprop pm.dexopt.install verify-at-runtime; setprop pm.dexopt.bg-dexopt verify-at-runtime" >/dev/null 2>&1 || true
 
-    # 隐藏/恢复 VeraHome 顶部状态栏（持久化配置：仅在开关值变化时执行，避免每次开机白起一次 am 进程）
-    _want_sb=${HIDE_STATUSBAR:-1}
-    if [ "$(cat "$SYS/data/.zd-sb-state" 2>/dev/null)" != "$_want_sb" ]; then
-        if [ "$_want_sb" = 1 ]; then
-            adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 2 i32 1 i32 0; am stopservice com.veradroid.home/.StatusBarService' >/dev/null 2>&1 || true
-        else
-            adb_sh_t 15 'service call package 86 i32 1 s16 com.veradroid.home s16 com.veradroid.home.StatusBarService i32 1 i32 1 i32 0' >/dev/null 2>&1 || true
-        fi
-        echo "$_want_sb" > "$SYS/data/.zd-sb-state" 2>/dev/null || true
-    fi
-
-    # 检查并安装预置/拖入的微信读书 APK
+    # 检查并安装预置/拖入的微信读书 APK，并确保 $X/home 归属 ZDroidHome
     weread_install_pending_apks
     kfb_home_chown
+    # 全新首次开机时 $X/home 刚完成赋权，确保 PanelTriggerService 立即挂载 FileObserver
+    if [ ! -f "$SYS/data/.zd-home-armed" ] || ! pidof com.zdroid.home >/dev/null 2>&1; then
+        adb_sh_t 10 'am startservice -n com.zdroid.home/.PanelTriggerService' >/dev/null 2>&1 || true
+        : > "$SYS/data/.zd-home-armed" 2>/dev/null || true
+    fi
 
     # 微信读书瘦身、首次离线预校验（消除 2.1.2 verify-at-runtime 首启 TIME_TICK ANR）与拉起
     if grep -q "^$_pkg " "$SYS/data/system/packages.list" 2>/dev/null; then
@@ -343,7 +337,18 @@ weread_after_boot() {
         pidof com.veradroid.ime >/dev/null 2>&1 && _pre_stop="$_pre_stop am force-stop com.veradroid.ime;"
         [ -n "$_pre_stop" ] && adb_sh_t 10 "$_pre_stop" >/dev/null 2>&1 || true
 
-        # 先完成 :32-:59 避让等待并发起微信读书启动，再撤掉开屏页，避免短暂露出 VeraHome 桌面
+        # 若配置 BOOT_TO_HOME=1，开机停留在 ZDroidHome 书架网格；默认 BOOT_TO_HOME=0 直接启动微信读书
+        if [ "${BOOT_TO_HOME:-0}" = 1 ]; then
+            adb_sh_t 15 'am start -n com.zdroid.home/.HomeActivity' >/dev/null 2>&1 || true
+            rm -f "$W/splash.on" "$X/ctl/sleep"
+            epd_send FULL || true
+            kpw4_cpu_restore
+            kpw4_cpu_tune_on
+            t "after_boot: ready (home)"
+            return 0
+        fi
+
+        # 先完成 :32-:59 避让等待并发起微信读书启动，再撤掉开屏页，避免短暂露出桌面
         weread_wait_tick_window
         weread_launch
         rm -f "$W/splash.on" "$X/ctl/sleep"
@@ -365,9 +370,9 @@ weread_after_boot() {
             kpw4_cpu_tune_on
             if [ ! -f "$W/saver_frozen" ]; then
                 weread_protect
-                # 微信读书稳定后再温和回收 VeraHome 内存（绝不 force-stop，避免 AMS 将其拉回前台）
-                if pidof com.veradroid.home >/dev/null 2>&1; then
-                    adb_sh_t 10 'am send-trim-memory com.veradroid.home COMPLETE' >/dev/null 2>&1 || true
+                # 微信读书稳定后再温和回收 ZDroidHome UI 内存（绝不 force-stop，避免断掉面板监听）
+                if pidof com.zdroid.home >/dev/null 2>&1; then
+                    adb_sh_t 10 'am send-trim-memory com.zdroid.home COMPLETE' >/dev/null 2>&1 || true
                 fi
             fi
             t "after_boot: settled (cpu restored)"

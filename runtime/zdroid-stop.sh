@@ -103,6 +103,8 @@ _croot=$(container_root_id)
 # 停止触摸前端与显示桥
 input_stop
 display_stop
+# 正常手动退出时立即用统一的纸白黑字提示反馈，取代上游异风格 BADGE
+[ -z "$STALE" ] && [ -z "$SHUT" ] && [ -z "$RS" ] && zd_splash "正在安全返回 Kindle 书架…" 34
 
 # 彻底终止所有容器进程（KPW4 hostns 无 PID 命名空间，按 rootfs/loop 精确识别）
 _i=0

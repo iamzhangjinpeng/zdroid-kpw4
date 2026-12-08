@@ -1,0 +1,773 @@
+package com.zdroid.home;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * Minimal high-contrast top floating control panel for KPW4 e-ink.
+ * - Pure black/white segmented frontlight bar (zero anti-aliased drag smear)
+ * - mLastLightEditMs guard prevents async status reads from snapping brightness back
+ * - Card-wide REAGL clean repaint (wfm=6, flash=0) after light/clean updates to eliminate DU ghosting
+ */
+public class PanelActivity extends Activity {
+    private static final String PREFS = "zdroid_panel";
+    private static final String KEY_SAVED_LIGHT = "saved_light";
+
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private float mDensity = 2.0f;
+
+    private PanelCardLayout mCard;
+    private TextView mHeaderInfo;
+    private TextView mLightLabel;
+    private EinkSliderView mLightBar;
+    private TextView mBtnLightToggle;
+
+    private LinearLayout mTileMode;
+    private TextView mTileModeTitle;
+    private TextView mTileModeSub;
+
+    private LinearLayout mTileInvert;
+    private TextView mTileInvertTitle;
+    private TextView mTileInvertSub;
+
+    private LinearLayout mTileWifi;
+    private TextView mTileWifiTitle;
+    private TextView mTileWifiSub;
+
+    private TextView mBtnClean;
+    private TextView mBtnKindle;
+    private TextView mFeedback;
+
+    private int mLight = 0;
+    private int mLightMax = 24;
+    private boolean mWifi = false;
+    private boolean mInvert = false;
+    private boolean mFastMode = false;
+    private long mLastLightEditMs = 0L;
+    private Runnable mPendingLightCmd;
+    private Runnable mPendingCleanRepaint;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        mDensity = getResources().getDisplayMetrics().density;
+        if (!PanelTriggerService.sRunning) {
+            try {
+                startService(new Intent(this, PanelTriggerService.class));
+            } catch (Throwable ignored) {
+            }
+        }
+        buildUi();
+        applyStatus(HostBridge.readStatusSync());
+        refreshStatus(240L);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        applyStatus(HostBridge.readStatusSync());
+        refreshStatus(220L);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        overridePendingTransition(0, 0);
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        overridePendingTransition(0, 0);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mPendingCleanRepaint != null) {
+            mHandler.removeCallbacks(mPendingCleanRepaint);
+            mPendingCleanRepaint = null;
+        }
+        super.onDestroy();
+    }
+
+    private void buildUi() {
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setBackgroundColor(Color.TRANSPARENT);
+        wrapper.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+
+        mCard = new PanelCardLayout(this);
+        mCard.setOrientation(LinearLayout.VERTICAL);
+        mCard.setPadding(dp(16), dp(14), dp(16), dp(12));
+        mCard.setClickable(true);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(dp(10));
+        cardBg.setStroke(dp(2), 0xFF111111);
+        mCard.setBackground(cardBg);
+
+        // --- 1. Header row: Time · Battery · Mem · Close ---
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+
+        mHeaderInfo = new TextView(this);
+        mHeaderInfo.setText(nowTime());
+        mHeaderInfo.setTextColor(Color.BLACK);
+        mHeaderInfo.setBackgroundColor(Color.WHITE);
+        mHeaderInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        mHeaderInfo.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.addView(mHeaderInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        TextView closeBtn = new TextView(this);
+        closeBtn.setText("×");
+        closeBtn.setTextColor(Color.BLACK);
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(dp(38), dp(34)));
+        mCard.addView(hdr);
+
+        mCard.addView(makeDivider(dp(10), dp(12)));
+
+        // --- 2. Frontlight control row (crisp segmented pure-B&W bar) ---
+        LinearLayout flHdr = new LinearLayout(this);
+        flHdr.setOrientation(LinearLayout.HORIZONTAL);
+        flHdr.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView flTitle = new TextView(this);
+        flTitle.setText("前光亮度");
+        flTitle.setTextColor(Color.BLACK);
+        flTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        flTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        flHdr.addView(flTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        // Fixed-width opaque white + pure black bold readout (never smears or clips)
+        mLightLabel = new TextView(this);
+        mLightLabel.setText("0 / 24");
+        mLightLabel.setTextColor(Color.BLACK);
+        mLightLabel.setBackgroundColor(Color.WHITE);
+        mLightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        mLightLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        mLightLabel.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        mLightLabel.setSingleLine(true);
+        flHdr.addView(mLightLabel, new LinearLayout.LayoutParams(dp(120), dp(24)));
+        mCard.addView(flHdr);
+
+        LinearLayout flRow = new LinearLayout(this);
+        flRow.setOrientation(LinearLayout.HORIZONTAL);
+        flRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams flRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flRowLp.setMargins(0, dp(8), 0, dp(14));
+
+        TextView btnMinus = makeSmallBtn("－");
+        btnMinus.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setFrontlight(Math.max(0, mLight - 1), true);
+            }
+        });
+        flRow.addView(btnMinus, new LinearLayout.LayoutParams(dp(44), dp(42)));
+
+        mLightBar = new EinkSliderView(this, mDensity);
+        mLightBar.setMax(mLightMax);
+        mLightBar.setOnChangeListener(new EinkSliderView.OnChangeListener() {
+            @Override
+            public void onChanged(int value, boolean done) {
+                setFrontlight(value, done);
+            }
+        });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, dp(42), 1.0f);
+        sbLp.setMargins(dp(8), 0, dp(8), 0);
+        flRow.addView(mLightBar, sbLp);
+
+        TextView btnPlus = makeSmallBtn("＋");
+        btnPlus.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setFrontlight(Math.min(mLightMax, mLight + 1), true);
+            }
+        });
+        flRow.addView(btnPlus, new LinearLayout.LayoutParams(dp(44), dp(42)));
+
+        flRow.addView(makeHSpacer(dp(8)));
+
+        mBtnLightToggle = makeSmallBtn("关灯");
+        mBtnLightToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                if (mLight > 0) {
+                    sp.edit().putInt(KEY_SAVED_LIGHT, mLight).apply();
+                    setFrontlight(0, true);
+                } else {
+                    int restore = sp.getInt(KEY_SAVED_LIGHT, Math.max(6, mLightMax / 2));
+                    if (restore <= 0 || restore > mLightMax) restore = Math.max(6, mLightMax / 2);
+                    setFrontlight(restore, true);
+                }
+            }
+        });
+        flRow.addView(mBtnLightToggle, new LinearLayout.LayoutParams(dp(58), dp(42)));
+        mCard.addView(flRow, flRowLp);
+
+        // --- 3. 2x2 High-frequency controls ---
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout tileFull = makeTile("整屏全刷", "立即清除残影");
+        tileFull.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+                mHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        HostBridge.sendCmd("full");
+                    }
+                }, 180L);
+            }
+        });
+
+        mTileMode = makeTile("清晰模式", "文字锐利 · 点切极速");
+        mTileModeTitle = (TextView) mTileMode.getChildAt(0);
+        mTileModeSub = (TextView) mTileMode.getChildAt(1);
+        mTileMode.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mFastMode = !mFastMode;
+                updateTilesUi();
+                HostBridge.sendCmd(mFastMode ? "mode_fast" : "mode_clear");
+                showFeedback(mFastMode ? "已切换：极速模式" : "已切换：清晰模式");
+                scheduleCleanRepaint(120L);
+            }
+        });
+
+        LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, dp(62), 1.0f);
+        row1.addView(tileFull, tileLp);
+        row1.addView(makeHSpacer(dp(10)));
+        row1.addView(mTileMode, tileLp);
+        mCard.addView(row1);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        row2Lp.setMargins(0, dp(10), 0, dp(14));
+
+        mTileInvert = makeTile("夜间反色", "已关闭");
+        mTileInvertTitle = (TextView) mTileInvert.getChildAt(0);
+        mTileInvertSub = (TextView) mTileInvert.getChildAt(1);
+        mTileInvert.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mInvert = !mInvert;
+                updateTilesUi();
+                HostBridge.sendCmd("invert");
+                scheduleCleanRepaint(120L);
+            }
+        });
+
+        mTileWifi = makeTile("Wi-Fi", "已关闭");
+        mTileWifiTitle = (TextView) mTileWifi.getChildAt(0);
+        mTileWifiSub = (TextView) mTileWifi.getChildAt(1);
+        mTileWifi.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mWifi = !mWifi;
+                updateTilesUi();
+                HostBridge.sendCmd(mWifi ? "wifi 1" : "wifi 0");
+                showFeedback(mWifi ? "已请求开启 Wi-Fi" : "已请求关闭 Wi-Fi");
+                scheduleCleanRepaint(120L);
+                refreshStatus(1100L);
+            }
+        });
+
+        row2.addView(mTileInvert, tileLp);
+        row2.addView(makeHSpacer(dp(10)));
+        row2.addView(mTileWifi, tileLp);
+        mCard.addView(row2, row2Lp);
+
+        // --- 4. Bottom 3 utility actions ---
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView btnHome = makeActionBtn("回桌面", false);
+        btnHome.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(PanelActivity.this, HomeActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                startActivity(i);
+                finish();
+            }
+        });
+
+        mBtnClean = makeActionBtn("清缓存", false);
+        mBtnClean.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mBtnClean.setEnabled(false);
+                mBtnClean.setText("清理中…");
+                // Keep feedback strip clean white while working so final text draws once with zero ghosting
+                showFeedback("");
+                HostBridge.cleanCacheAsync(new HostBridge.CleanCallback() {
+                    @Override
+                    public void onCleanResult(final boolean ok, final int freedMb) {
+                        mHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                mBtnClean.setEnabled(true);
+                                if (ok) {
+                                    mBtnClean.setText("已释 " + freedMb + "MB");
+                                    showFeedback("缓存清理完成 · 已释放 " + freedMb + " MB");
+                                    scheduleCleanRepaint(80L);
+                                    refreshStatus(350L);
+                                    mHandler.postDelayed(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            mBtnClean.setText("清缓存");
+                                            scheduleCleanRepaint(60L);
+                                        }
+                                    }, 2800L);
+                                } else {
+                                    mBtnClean.setText("清缓存");
+                                    showFeedback("缓存清理超时，请重试");
+                                    scheduleCleanRepaint(80L);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+
+        mBtnKindle = makeActionBtn("返回 Kindle", true);
+        mBtnKindle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mBtnKindle.setEnabled(false);
+                mBtnKindle.setText("正在返回…");
+                showFeedback("正在安全返回 Kindle 书架…");
+                scheduleCleanRepaint(50L);
+                HostBridge.sendCmd("exit");
+                mHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        finish();
+                    }
+                }, 400L);
+            }
+        });
+
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(0, dp(48), 1.0f);
+        row3.addView(btnHome, actLp);
+        row3.addView(makeHSpacer(dp(10)));
+        row3.addView(mBtnClean, actLp);
+        row3.addView(makeHSpacer(dp(10)));
+        row3.addView(mBtnKindle, actLp);
+        mCard.addView(row3);
+
+        // --- 5. Fixed-height blank-by-default crisp footer (zero overlapping text, pure black 14sp bold) ---
+        mCard.addView(makeDivider(dp(12), dp(8)));
+
+        mFeedback = new TextView(this);
+        mFeedback.setText("");
+        mFeedback.setTextColor(Color.BLACK);
+        mFeedback.setBackgroundColor(Color.WHITE);
+        mFeedback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        mFeedback.setTypeface(Typeface.DEFAULT_BOLD);
+        mFeedback.setGravity(Gravity.CENTER);
+        mFeedback.setSingleLine(true);
+        mCard.addView(mFeedback, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
+
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        cardLp.setMargins(dp(14), dp(14), dp(14), 0);
+        wrapper.addView(mCard, cardLp);
+
+        setContentView(wrapper);
+    }
+
+    private void setFrontlight(int value, boolean immediate) {
+        final int clamped = Math.max(0, Math.min(mLightMax, value));
+        mLastLightEditMs = System.currentTimeMillis();
+        mLight = clamped;
+        updateLightUi();
+
+        if (mPendingLightCmd != null) {
+            mHandler.removeCallbacks(mPendingLightCmd);
+        }
+        mPendingLightCmd = new Runnable() {
+            @Override
+            public void run() {
+                HostBridge.sendCmd("light " + clamped);
+            }
+        };
+        if (immediate) {
+            mPendingLightCmd.run();
+            // Trigger flash-free card-wide REAGL repaint (wfm=6) so slider & number have zero DU ghosting
+            scheduleCleanRepaint(140L);
+        } else {
+            mHandler.postDelayed(mPendingLightCmd, 120L);
+        }
+    }
+
+    private void scheduleCleanRepaint(long delayMs) {
+        if (mCard == null) return;
+        if (mPendingCleanRepaint != null) {
+            mHandler.removeCallbacks(mPendingCleanRepaint);
+        }
+        mPendingCleanRepaint = new Runnable() {
+            @Override
+            public void run() {
+                mCard.requestCleanRepaint();
+            }
+        };
+        mHandler.postDelayed(mPendingCleanRepaint, delayMs);
+    }
+
+    private void refreshStatus(long delayMs) {
+        HostBridge.requestStatusAndRead(delayMs, new HostBridge.StatusCallback() {
+            @Override
+            public void onStatus(final HostBridge.Status st) {
+                mHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        applyStatus(st);
+                    }
+                });
+            }
+        });
+    }
+
+    private void applyStatus(HostBridge.Status st) {
+        if (st == null || !st.valid) return;
+        mLightMax = st.lightMax;
+        // Never overwrite user's active brightness adjustment with an older host snapshot
+        if (System.currentTimeMillis() - mLastLightEditMs > 3000L) {
+            mLight = st.light;
+        }
+        mWifi = st.wifi;
+        mInvert = st.invert;
+        mFastMode = st.fastMode;
+
+        StringBuilder hdr = new StringBuilder();
+        hdr.append(nowTime());
+        if (st.battery >= 0) {
+            hdr.append("  ·  ").append(st.charging ? "充电 " : "电量 ").append(st.battery).append("%");
+        }
+        if (st.memAvailMb >= 0) {
+            hdr.append("  ·  内存 ").append(st.memAvailMb).append(" MB");
+        }
+        mHeaderInfo.setText(hdr.toString());
+
+        updateLightUi();
+        updateTilesUi();
+    }
+
+    private void updateLightUi() {
+        mLightBar.setMax(mLightMax);
+        mLightBar.setProgress(mLight);
+        mLightLabel.setText(mLight == 0 ? "已关闭  0/" + mLightMax : (mLight + " / " + mLightMax));
+        mBtnLightToggle.setText(mLight > 0 ? "关灯" : "开灯");
+    }
+
+    private void updateTilesUi() {
+        styleTile(mTileMode, mTileModeTitle, mTileModeSub,
+                mFastMode ? "极速模式" : "清晰模式",
+                mFastMode ? "高帧流畅 · 点切清晰" : "文字锐利 · 点切极速",
+                mFastMode);
+        styleTile(mTileInvert, mTileInvertTitle, mTileInvertSub,
+                "夜间反色",
+                mInvert ? "已开启" : "已关闭",
+                mInvert);
+        styleTile(mTileWifi, mTileWifiTitle, mTileWifiSub,
+                "Wi-Fi",
+                mWifi ? "已开启" : "已关闭",
+                mWifi);
+    }
+
+    private void styleTile(LinearLayout box, TextView t1, TextView t2,
+                           String title, String sub, boolean active) {
+        t1.setText(title);
+        t2.setText(sub);
+        t1.setTextColor(active ? Color.WHITE : Color.BLACK);
+        t2.setTextColor(active ? 0xFFEEEEEE : 0xFF444444);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(active ? 0xFF111111 : Color.WHITE);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1.5f), 0xFF111111);
+        box.setBackground(bg);
+    }
+
+    private LinearLayout makeTile(String title, String sub) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        TextView t1 = new TextView(this);
+        t1.setText(title);
+        t1.setTextColor(Color.BLACK);
+        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t1.setTypeface(Typeface.DEFAULT_BOLD);
+        t1.setGravity(Gravity.CENTER);
+        box.addView(t1);
+
+        TextView t2 = new TextView(this);
+        t2.setText(sub);
+        t2.setTextColor(0xFF444444);
+        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t2.setGravity(Gravity.CENTER);
+        t2.setPadding(0, dp(2), 0, 0);
+        box.addView(t2);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1.5f), 0xFF111111);
+        box.setBackground(bg);
+        return box;
+    }
+
+    private TextView makeSmallBtn(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.BLACK);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1.5f), 0xFF111111);
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private TextView makeActionBtn(String text, boolean primary) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(primary ? Color.WHITE : Color.BLACK);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(primary ? 0xFF111111 : Color.WHITE);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1.5f), 0xFF111111);
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private void showFeedback(String msg) {
+        mFeedback.setText(msg);
+    }
+
+    private String nowTime() {
+        return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date());
+    }
+
+    private View makeDivider(int topPx, int bottomPx) {
+        View v = new View(this);
+        v.setBackgroundColor(0xFFCCCCCC);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        lp.setMargins(0, topPx, 0, bottomPx);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private View makeHSpacer(int widthPx) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(widthPx, 1));
+        return v;
+    }
+
+    private int dp(float v) {
+        return Math.max(1, Math.round(v * mDensity));
+    }
+
+    /**
+     * Card container that can nudge veradroid-epd's Y8 diff bounding box to span the full panel
+     * (via invisible 1px polarity ticks inside the black border), triggering flash-free wfm=6 REAGL cleanup.
+     */
+    private static final class PanelCardLayout extends LinearLayout {
+        private final Paint mTickPaint = new Paint();
+        private boolean mPolarity = false;
+
+        PanelCardLayout(Context ctx) {
+            super(ctx);
+            setWillNotDraw(false);
+        }
+
+        void requestCleanRepaint() {
+            mPolarity = !mPolarity;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w > 60 && h > 20) {
+                // Placed right inside the top/bottom straight black borders: 100% invisible, full-card diff box
+                mTickPaint.setColor(mPolarity ? 0xFF0A0A0A : 0xFF1C1C1C);
+                canvas.drawRect(24, 0, 26, 2, mTickPaint);
+                canvas.drawRect(w - 26, h - 2, w - 24, h, mTickPaint);
+            }
+        }
+    }
+
+    /**
+     * Pure black-and-white discrete bar slider tailored for 300 ppi e-ink:
+     * - Zero anti-aliased gray edges (sharp monochrome segments)
+     * - Tap anywhere to jump directly in 1 frame; drag throttled to avoid DU smear trails
+     */
+    private static final class EinkSliderView extends View {
+        interface OnChangeListener {
+            void onChanged(int value, boolean done);
+        }
+
+        private final float mDensity;
+        private final Paint mBorderPaint = new Paint();
+        private final Paint mFillPaint = new Paint();
+        private final Paint mBgPaint = new Paint();
+        private final Paint mTickWhite = new Paint();
+        private final Paint mTickBlack = new Paint();
+        private int mMax = 24;
+        private int mProgress = 0;
+        private long mLastMoveRedrawMs = 0L;
+        private OnChangeListener mListener;
+
+        EinkSliderView(Context ctx, float density) {
+            super(ctx);
+            mDensity = density;
+            mBorderPaint.setColor(Color.BLACK);
+            mBorderPaint.setStyle(Paint.Style.STROKE);
+            mBorderPaint.setStrokeWidth(Math.max(2f, 1.5f * density));
+            mFillPaint.setColor(Color.BLACK);
+            mFillPaint.setStyle(Paint.Style.FILL);
+            mBgPaint.setColor(Color.WHITE);
+            mBgPaint.setStyle(Paint.Style.FILL);
+            mTickWhite.setColor(Color.WHITE);
+            mTickWhite.setStrokeWidth(Math.max(1f, 1.0f * density));
+            mTickBlack.setColor(0xFFBBBBBB);
+            mTickBlack.setStrokeWidth(Math.max(1f, 1.0f * density));
+        }
+
+        void setMax(int max) {
+            int nm = Math.max(1, max);
+            if (nm != mMax) {
+                mMax = nm;
+                invalidate();
+            }
+        }
+
+        void setProgress(int p) {
+            int np = Math.max(0, Math.min(mMax, p));
+            if (np != mProgress) {
+                mProgress = np;
+                invalidate();
+            }
+        }
+
+        void setOnChangeListener(OnChangeListener l) {
+            mListener = l;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth();
+            float h = getHeight();
+            float barH = Math.min(h - 6f * mDensity, 18f * mDensity);
+            float top = (h - barH) * 0.5f;
+            float bot = top + barH;
+            float left = 2f * mDensity;
+            float right = w - 2f * mDensity;
+            float usable = Math.max(1f, right - left);
+            float fillR = left + usable * ((float) mProgress / (float) mMax);
+
+            // Solid pure white background + solid pure black progress fill (no gray gradients)
+            c.drawRect(left, top, right, bot, mBgPaint);
+            if (mProgress > 0) {
+                c.drawRect(left, top, fillR, bot, mFillPaint);
+            }
+            // Crisp 6-segment ruler ticks (every 4 levels on 0..24)
+            int segs = 6;
+            for (int i = 1; i < segs; i++) {
+                float tx = left + usable * ((float) i / (float) segs);
+                c.drawLine(tx, top + 2f, tx, bot - 2f, (tx <= fillR) ? mTickWhite : mTickBlack);
+            }
+            c.drawRect(left, top, right, bot, mBorderPaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE
+                    || act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                float left = 2f * mDensity;
+                float usable = Math.max(1f, getWidth() - left * 2f);
+                float ratio = (ev.getX() - left) / usable;
+                if (ratio < 0f) ratio = 0f;
+                if (ratio > 1f) ratio = 1f;
+                int val = Math.round(ratio * mMax);
+                boolean done = (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL);
+                long now = System.currentTimeMillis();
+                // On drag, throttle visual redraws to avoid DU ghosting smear; always commit on DOWN/UP
+                if (act == MotionEvent.ACTION_MOVE && (Math.abs(val - mProgress) < 2 || now - mLastMoveRedrawMs < 150L)) {
+                    return true;
+                }
+                if (val != mProgress || done) {
+                    mLastMoveRedrawMs = now;
+                    mProgress = val;
+                    invalidate();
+                    if (mListener != null) {
+                        mListener.onChanged(val, done);
+                    }
+                }
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+    }
+}

@@ -343,6 +343,26 @@ kpw4_android_props() {
     # 隐藏 su 防止加固检测
     [ -f "$R/system/xbin/su" ] && mv -f "$R/system/xbin/su" "$R/system/xbin/vdsu" 2>/dev/null || true
 
+    # 彻底物理移除上游 VeraHome，并将自研 ZDroidHome.apk 同步为系统内置桌面（免开机 pm install、支持热更新）
+    if [ -d "$R/system/priv-app/VeraHome" ] || [ -d "$SYS/data/data/com.veradroid.home" ]; then
+        rm -rf "$R/system/priv-app/VeraHome" "$SYS/data/data/com.veradroid.home" \
+               "$SYS/data/dalvik-cache/arm/system@priv-app@VeraHome@"* \
+               "$SYS/data/.zd-home-sig" "$SYS/data/.zd-home-mode" "$SYS/data/.zd-sb-state" 2>/dev/null || true
+        t "home: purged VeraHome from rootfs and /data"
+    fi
+    if [ -f "$ZD/runtime/ZDroidHome.apk" ]; then
+        _zh_dir="$R/system/priv-app/ZDroidHome"
+        _zh_apk="$_zh_dir/ZDroidHome.apk"
+        if [ ! -f "$_zh_apk" ] || ! cmp -s "$ZD/runtime/ZDroidHome.apk" "$_zh_apk"; then
+            mkdir -p "$_zh_dir" 2>/dev/null || true
+            rm -rf "$_zh_dir/oat" "$SYS/data/app/com.zdroid.home-"* \
+                   "$SYS/data/dalvik-cache/arm/system@priv-app@ZDroidHome@"* 2>/dev/null || true
+            cp -f "$ZD/runtime/ZDroidHome.apk" "$_zh_apk" 2>/dev/null \
+                && chmod 755 "$_zh_dir" 2>/dev/null && chmod 644 "$_zh_apk" 2>/dev/null \
+                && t "home: synced ZDroidHome.apk -> /system/priv-app/ZDroidHome" || true
+        fi
+    fi
+
     # init.kindle.rc 禁用无用媒体服务与开机动画（若镜像已自带 init.kindle.slim.rc 则不重复追加）
     _rc="$R/init.kindle.rc"
     if [ -f "$_rc" ] && [ ! -f "$R/init.kindle.slim.rc" ] && ! grep -q '# >>> zdroid-slim' "$_rc" 2>/dev/null; then

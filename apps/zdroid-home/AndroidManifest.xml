@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.zdroid.home"
+    android:versionCode="2"
+    android:versionName="1.0.1">
+
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="25" />
+
+    <application
+        android:label="ZDroid Home"
+        android:icon="@drawable/ic_launcher"
+        android:allowBackup="false"
+        android:directBootAware="true"
+        android:hardwareAccelerated="false"
+        android:theme="@style/Theme.ZDroidHome">
+
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:clearTaskOnLaunch="true"
+            android:stateNotNeeded="true"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
+            android:screenOrientation="unspecified">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".PanelActivity"
+            android:exported="true"
+            android:taskAffinity="com.zdroid.home.panel"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
+            android:theme="@style/Theme.ZDroidPanel" />
+
+        <service
+            android:name=".PanelTriggerService"
+            android:exported="false" />
+    </application>
+</manifest>

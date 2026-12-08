@@ -193,13 +193,16 @@ cmd_listen() {
             invert)
                 _nv=1; [ "${KFB_INVERT:-0}" = 1 ] && _nv=0
                 echo "KFB_INVERT=$_nv" > "$X/ctl/settings.new"
-                settings_apply_live ;;
+                settings_apply_live
+                status_write ;;
             status) ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
-            apply)  settings_apply_live ;;
+            apply)  settings_apply_live; status_write ;;
             light)
-                case "$_a" in [0-9]*)
-                    zd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto 0 2>/dev/null || true
-                    zd_timeout 5 lipc-set-prop -i com.lab126.powerd flIntensity "$_a" 2>/dev/null || true ;;
+                case "$_a" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                        zd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto 0 2>/dev/null || true
+                        zd_timeout 5 lipc-set-prop -i com.lab126.powerd flIntensity "$_a" 2>/dev/null || true ;;
                 esac ;;
             wifi)
                 case "$_a" in 0|1) wifi_set "$_a"; status_write ;; esac ;;
@@ -222,12 +225,12 @@ cmd_listen() {
                       fi ) </dev/null >/dev/null 2>&1 3>&- &
                     echo $! > "$W/minipanel.pid"
                 elif [ "${NATIVE_PANEL:-0}" != 1 ]; then
-                    # VeraHome 中文悬浮面板：action.sh 已写 act.panel，若 0.4 秒内未被 HostService 消费则兜底调 PanelActivity
+                    # ZDroidHome 中文悬浮面板：$X/home/act.panel 由 FileObserver 瞬时消费，0.4s 未消费则 am start 兜底
                     ( status_write
                       usleep 400000 2>/dev/null || sleep 1
-                      if [ -f "$X/ctl/act.panel" ]; then
-                          rm -f "$X/ctl/act.panel"
-                          adb_sh_t 8 'am start -n com.veradroid.home/.PanelActivity' >/dev/null 2>&1 || true
+                      if [ -f "$X/home/act.panel" ]; then
+                          rm -f "$X/home/act.panel"
+                          adb_sh_t 8 'am start -n com.zdroid.home/.PanelActivity' >/dev/null 2>&1 || true
                       fi ) </dev/null >/dev/null 2>&1 3>&- &
                 fi ;;
             full)
@@ -236,25 +239,31 @@ cmd_listen() {
                 _fl_p=com.lab126.powerd
                 _fl_c=$(zd_timeout 5 lipc-get-prop "$_fl_p" flIntensity 2>/dev/null || echo 0)
                 _fl_m=$(zd_timeout 5 lipc-get-prop "$_fl_p" flMaxIntensity 2>/dev/null || echo 24)
-                [ "$_c" = fl_up ] && _fl_n=$((_fl_c + 2)) || _fl_n=$((_fl_c - 2))
+                [ "$_c" = fl_up ] && _fl_n=$((_fl_c + 1)) || _fl_n=$((_fl_c - 1))
                 [ "$_fl_n" -lt 0 ] && _fl_n=0; [ "$_fl_n" -gt "$_fl_m" ] && _fl_n=$_fl_m
                 zd_timeout 5 lipc-set-prop -i "$_fl_p" flAuto 0 2>/dev/null || true
                 zd_timeout 5 lipc-set-prop -i "$_fl_p" flIntensity "$_fl_n" 2>/dev/null || true ;;
             mode_fast)
                 printf 'KFB_SMOOTH=4\nKFB_MODE=2\nKFB_HOLD=0\nKFB_SETTLE=15\n' > "$X/ctl/settings.new"
-                settings_apply_live ;;
+                settings_apply_live
+                status_write ;;
             mode_clear)
                 printf 'KFB_SMOOTH=0\nKFB_MODE=0\nKFB_HOLD=0\nKFB_SETTLE=18\n' > "$X/ctl/settings.new"
-                settings_apply_live ;;
+                settings_apply_live
+                status_write ;;
             panel_android)
                 # 兜底：若点了 vdminipanel 底部 Full Panel，则切换夜间反色并整屏刷新
                 _nv=1; [ "${KFB_INVERT:-0}" = 1 ] && _nv=0
                 echo "KFB_INVERT=$_nv" > "$X/ctl/settings.new"
-                settings_apply_live ;;
+                settings_apply_live
+                status_write ;;
             mini-clean-cache)
-                ( _mb=$(weread_clean_cache)
-                  printf 'OK|%s\n' "$_mb" > "$X/ctl/mini-clean.result.tmp" && chmod 644 "$X/ctl/mini-clean.result.tmp" \
-                      && mv -f "$X/ctl/mini-clean.result.tmp" "$X/ctl/mini-clean.result" ) </dev/null >/dev/null 2>&1 3>&- & ;;
+                ( rm -f "$X/ctl/mini-clean.result"
+                  _mb=$(weread_clean_cache)
+                  _ts=$(date +%s 2>/dev/null || echo 0)
+                  printf 'OK|%s|%s\n' "$_mb" "$_ts" > "$X/ctl/mini-clean.result.tmp" && chmod 644 "$X/ctl/mini-clean.result.tmp" \
+                      && mv -f "$X/ctl/mini-clean.result.tmp" "$X/ctl/mini-clean.result"
+                  status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
             aot)
                 ( ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" compile ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
         esac
@@ -322,7 +331,7 @@ watchdog_loop() {
         # 积极 Wi-Fi 省电
         wifi_powersave_tick
 
-        # 充电且空闲时自动触发一次微信读书热点 AOT（成功或 24h 内已编过才写 aot.done，推迟时下轮自动重试）
+        # 充电且空闲时自动触发微信读书热点 AOT（满 7 天 + --check-prof true 去重，推迟时下轮自动重试）
         if [ "${AOT_ON_CHARGE:-1}" = 1 ] && [ ! -f "$W/aot.done" ] && ! alive "$W/aot.pid"; then
             if [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -cd '0-9')" = 1 ]; then
                 ( ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" auto ) </dev/null >>"$LOG" 2>&1 &

@@ -4,7 +4,7 @@
 # --- 1. 显示桥准备与启动 ---
 display_prepare() {
     rm -rf "$X"
-    mkdir -p "$X/ctl"
+    mkdir -p "$X/ctl" "$X/home"
 
     # KPW4 逻辑尺寸（90/270 时交换宽高）
     case "${KFB_ROTATE:-0}" in
@@ -59,7 +59,7 @@ display_prepare() {
 }
 
 kfb_home_chown() {
-    _u=$(awk '$1 == "com.veradroid.mini" || $1 == "com.veradroid.home" {print $2; exit}' "$SYS/data/system/packages.list" 2>/dev/null)
+    _u=$(awk '$1 == "com.zdroid.home" {print $2; exit}' "$SYS/data/system/packages.list" 2>/dev/null)
     case "$_u" in ''|*[!0-9]*) return 0 ;; esac
     mkdir -p "$X/home" 2>/dev/null || true
     chown "$_u:0" "$X/home" 2>/dev/null || true
@@ -95,7 +95,7 @@ settings_publish() {
         echo "RETURN_MODE=${RETURN_MODE:-freeze}"
     } > "$_t" && mv -f "$_t" "$X/settings" || rm -f "$_t"
 
-    # 发布微信读书框架级 OEC 优化表（/dev/kfb/appoec），无需 VeraHome 即可直接生效
+    # 发布微信读书框架级 OEC 优化表（/dev/kfb/appoec），AOSP 框架层直接生效
     if [ -n "${WEREAD_OEC:-}" ]; then
         _ot="$X/appoec.tmp.$$"
         printf '%s %s\n' "${WEREAD_PKG:-com.tencent.weread.eink}" "$WEREAD_OEC" > "$_ot" \

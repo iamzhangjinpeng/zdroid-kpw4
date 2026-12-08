@@ -185,7 +185,7 @@ if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then
         rm -f "$X/ctl/sleep"
         epd_send FULL || true
 
-        weread_launch
+        [ "${BOOT_TO_HOME:-0}" = 1 ] || weread_launch
         weread_protect
         kpw4_cpu_restore
         kpw4_cpu_tune_on

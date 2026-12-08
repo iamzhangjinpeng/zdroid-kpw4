@@ -39,6 +39,8 @@ run_overview() {
         fi
     done
     echo "  frozen=$([ -f "$W/frozen" ] && echo 1 || echo 0)  saver_frozen=$([ -f "$W/saver_frozen" ] && echo 1 || echo 0)  booted=$([ -f "$W/booted" ] && echo 1 || echo 0)"
+    _zh=$(pidof com.zdroid.home 2>/dev/null | awk '{print $1}')
+    echo "  zdroid-home:   ${_zh:--}"
     echo
 
     echo "--- 2. Memory & Swap ---"

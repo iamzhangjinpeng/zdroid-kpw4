@@ -177,6 +177,15 @@ mkdir -p "$SYS/rootfs.new" "$SYS/data" "$SYS/preinstall"
 nice -n 19 tar -xzf "$ROOTFS_TAR" -C "$SYS/rootfs.new" \
     || die "Failed to extract $ROOTFS_TAR"
 
+# 彻底移除上游 VeraHome，内置自研极简桌面 ZDroidHome.apk
+rm -rf "$SYS/rootfs.new/system/priv-app/VeraHome" "$SYS/data/data/com.veradroid.home" 2>/dev/null || true
+if [ -f "$ZD/runtime/ZDroidHome.apk" ]; then
+    mkdir -p "$SYS/rootfs.new/system/priv-app/ZDroidHome" 2>/dev/null || true
+    cp -f "$ZD/runtime/ZDroidHome.apk" "$SYS/rootfs.new/system/priv-app/ZDroidHome/ZDroidHome.apk" 2>/dev/null || true
+    chmod 755 "$SYS/rootfs.new/system/priv-app/ZDroidHome" 2>/dev/null || true
+    chmod 644 "$SYS/rootfs.new/system/priv-app/ZDroidHome/ZDroidHome.apk" 2>/dev/null || true
+fi
+
 [ -d "$SYS/rootfs" ] && mv "$SYS/rootfs" "$SYS/rootfs.old"
 mv "$SYS/rootfs.new" "$SYS/rootfs"
 rm -rf "$SYS/rootfs.old"
