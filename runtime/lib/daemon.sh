@@ -12,7 +12,7 @@ status_write() {
     _wifi=$(wifi_state)
     _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
     _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
-    _t="$X/ctl/status.tmp.$(sh -c 'echo $PPID')"
+    _t="$X/ctl/status.tmp.$(exec sh -c 'echo $PPID')"
     {
         echo "battery=${_bat:-0}"
         echo "charging=${_chg:-0}"
@@ -88,7 +88,7 @@ do_exit() {
             touch "$W/frozen"
             alive "$W/watchdog.pid" && kill "$(cat "$W/watchdog.pid")" 2>/dev/null || true
             rm -f "$W/watchdog.pid"
-            _me_pid=$(sh -c 'echo $PPID')
+            _me_pid=$(exec sh -c 'echo $PPID')
             if alive "$W/cmd.pid"; then
                 _cpid=$(cat "$W/cmd.pid" 2>/dev/null)
                 [ -n "$_cpid" ] && [ "$_cpid" != "$_me_pid" ] && [ "$_cpid" != "$$" ] && kill "$_cpid" 2>/dev/null || true
@@ -275,7 +275,7 @@ cmd_listen() {
             mini-clean-cache)
                 ( _tok=$_a
                   case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=$(date +%s 2>/dev/null || echo 0) ;; esac
-                  _ct="$X/ctl/mini-clean.result.tmp.$(sh -c 'echo $PPID')"
+                  _ct="$X/ctl/mini-clean.result.tmp.$(exec sh -c 'echo $PPID')"
                   rm -f "$X/ctl/mini-clean.result"
                   _mb=$(weread_clean_cache)
                   printf 'OK|%s|%s\n' "$_mb" "$_tok" > "$_ct" && chmod 644 "$_ct" \
@@ -285,7 +285,7 @@ cmd_listen() {
                 ( _upkg=${_a%% *}
                   case "$_a" in *" "*) _tok=${_a#* } ;; *) _tok= ;; esac
                   case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=$(date +%s 2>/dev/null || echo 0) ;; esac
-                  _ut="$X/ctl/uninstall.result.tmp.$(sh -c 'echo $PPID')"
+                  _ut="$X/ctl/uninstall.result.tmp.$(exec sh -c 'echo $PPID')"
                   rm -f "$X/ctl/uninstall.result"
                   if apk_is_user_pkg "$_upkg"; then
                       t "daemon: uninstalling user package $_upkg"

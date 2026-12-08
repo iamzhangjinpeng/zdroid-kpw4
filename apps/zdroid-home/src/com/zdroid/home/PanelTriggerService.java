@@ -94,13 +94,15 @@ public class PanelTriggerService extends Service {
                 | FileObserver.CLOSE_WRITE
                 | FileObserver.DELETE_SELF
                 | FileObserver.MOVE_SELF;
-        mObserver = new FileObserver(dir.getAbsolutePath(), mask) {
+        final FileObserver obs = new FileObserver(dir.getAbsolutePath(), mask) {
             @Override
             public void onEvent(int event, String path) {
                 if ((event & (FileObserver.DELETE_SELF | FileObserver.MOVE_SELF | IN_IGNORED)) != 0) {
+                    final FileObserver self = this;
                     mHandler.post(new Runnable() {
                         @Override
                         public void run() {
+                            if (mObserver != self) return;
                             stopObserver();
                             mRetryCount = 0;
                             scheduleRetry();
@@ -118,6 +120,7 @@ public class PanelTriggerService extends Service {
                 }
             }
         };
+        mObserver = obs;
         try {
             mObserver.startWatching();
             mRetryCount = 0;

@@ -25,6 +25,26 @@ SRC_DIR=$(cd "$(dirname "$0")/.." && pwd)
 ASSETS_DIR="$SRC_DIR/assets"
 ROOTFS_TAR="$ASSETS_DIR/rootfs/kpw4-rootfs.tar.gz"
 INST_LOG=/tmp/zdroid-kpw4-install.log
+
+# 原子并发锁必须在清空日志与复制 fbink 之前获取，防止双击破坏进行中的安装
+LOCK=/tmp/zdroid-kpw4-install.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+    _li=0
+    while [ "$_li" -lt 5 ]; do
+        _lp=$(cat "$LOCK/pid" 2>/dev/null || true)
+        [ -n "$_lp" ] && break
+        usleep 100000 2>/dev/null || sleep 1
+        _li=$((_li + 1))
+    done
+    if [ -n "${_lp:-}" ] && kill -0 "$_lp" 2>/dev/null; then
+        exit 0
+    fi
+    rm -rf "$LOCK" 2>/dev/null || true
+    mkdir "$LOCK" 2>/dev/null || exit 0
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -f "$LOCK/pid" 2>/dev/null || true; rmdir "$LOCK" 2>/dev/null || true' EXIT
+
 : > "$INST_LOG" 2>/dev/null || true
 
 # 拷贝 fbink 到 tmpfs 以绕过 /mnt/us 可能的 noexec，确保书架点击安装也能清晰显示中文进度
@@ -63,24 +83,6 @@ die() {
     sleep 10
     exit 1
 }
-
-# 原子并发锁：防墨水屏误双击 ZDroid Install 并发写坏镜像与 rootfs
-LOCK=/tmp/zdroid-kpw4-install.lock
-if ! mkdir "$LOCK" 2>/dev/null; then
-    _li=0
-    while [ "$_li" -lt 5 ]; do
-        _lp=$(cat "$LOCK/pid" 2>/dev/null || true)
-        [ -n "$_lp" ] && break
-        usleep 100000 2>/dev/null || sleep 1
-        _li=$((_li + 1))
-    done
-    if [ -n "${_lp:-}" ] && kill -0 "$_lp" 2>/dev/null; then
-        exit 0
-    fi
-    rm -rf "$LOCK" 2>/dev/null || true
-    mkdir "$LOCK" 2>/dev/null || exit 0
-fi
-echo $$ > "$LOCK/pid"
 
 # 防止安装期间自动休眠
 _mounted=0

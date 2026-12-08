@@ -34,6 +34,7 @@ profile_bytes() {
 }
 
 # 原子锁：防看门狗 60s 周期或手动双击并发拉起多个 dex2oat
+_aot_allowed=0
 aot_acquire_lock() {
     _al="$W/aot.lock"
     if ! mkdir "$_al" 2>/dev/null; then
@@ -52,7 +53,7 @@ aot_acquire_lock() {
     fi
     echo $$ > "$_al/pid"
     echo $$ > "$W/aot.pid"
-    trap 'rm -f "$W/aot.pid" "$X/aot.allow" "$W/aot.lock/pid"; rmdir "$W/aot.lock" 2>/dev/null' EXIT
+    trap 'rm -f "$W/aot.pid" "$W/aot.lock/pid"; [ "${_aot_allowed:-0}" = 1 ] && rm -f "$X/aot.allow"; rmdir "$W/aot.lock" 2>/dev/null' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     return 0
@@ -69,8 +70,8 @@ case "$MODE" in
         echo "profile bytes:   $(profile_bytes)"
         exit 0 ;;
     auto)
-        # 仅当容器已开机、当前在充电、用户空闲且新增 profile 达到阈值时，走 profman 无 -f 去重检查
-        [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || exit 0
+        # 仅当容器已开机、当前在充电、用户空闲且未在进行首次预校验时，走 profman 无 -f 去重检查
+        [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ ! -f "$X/aot.allow" ] || exit 0
         aot_acquire_lock || exit 0
         _cur_f=$(oat_filter)
         case "$_cur_f" in
@@ -162,6 +163,7 @@ if [ -n "$_odex_orig" ] && [ -s "$_odex_orig" ]; then
 fi
 
 # 授权 dex2oat-wrap 放行本次宿主编译，以低优先级单线程运行（最长 10 分钟；nice 放进容器命令内）
+_aot_allowed=1
 : > "$X/aot.allow" 2>/dev/null || true
 chmod 644 "$X/aot.allow" 2>/dev/null || true
 _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)

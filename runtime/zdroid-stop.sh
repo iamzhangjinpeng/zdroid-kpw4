@@ -215,7 +215,8 @@ if [ -z "$STALE" ] && [ -z "$RS" ]; then
     if [ "$_fw_was_paused" = 0 ]; then
         zd_splash "容器已安全停止，现在可安全连接 USB" 32
         sleep 2
-        [ -x "$FBINK" ] && "$FBINK" -q -s 2>/dev/null || true
+        lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
+        DISPLAY=:0 xrefresh 2>/dev/null || true
     fi
     [ -d "$ZD/logs" ] && [ -f /tmp/zdroid-kpw4-stop.log ] && tail -n 80 /tmp/zdroid-kpw4-stop.log > "$ZD/logs/stop.log" 2>/dev/null || true
 fi
