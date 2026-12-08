@@ -60,7 +60,7 @@ public final class HostBridge {
         public int lightMax = 24;
         public boolean wifi = false;
         public boolean invert = false;
-        public boolean fastMode = false;
+        public boolean hdMode = false;
         public int memAvailMb = -1;
         public int diskFreeMb = -1;
         public boolean valid = false;
@@ -259,7 +259,7 @@ public final class HostBridge {
         if (!s.isEmpty()) {
             int smooth = parseInt(s.get("KFB_SMOOTH"), 0);
             int mode = parseInt(s.get("KFB_MODE"), 0);
-            st.fastMode = (mode == 2 || smooth == 4 || smooth == 1);
+            st.hdMode = (mode == 1 || smooth == 3);
             if (!m.containsKey("invert") && s.containsKey("KFB_INVERT")) {
                 st.invert = "1".equals(s.get("KFB_INVERT"));
             }

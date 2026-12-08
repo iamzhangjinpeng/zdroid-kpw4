@@ -257,8 +257,13 @@ cmd_listen() {
                 [ "$_fl_n" -lt 0 ] && _fl_n=0; [ "$_fl_n" -gt "$_fl_m" ] && _fl_n=$_fl_m
                 zd_timeout 5 lipc-set-prop -i "$_fl_p" flAuto 0 2>/dev/null || true
                 zd_timeout 5 lipc-set-prop -i "$_fl_p" flIntensity "$_fl_n" 2>/dev/null || true ;;
+            mode_hd)
+                printf 'KFB_SMOOTH=3\nKFB_MODE=1\nKFB_HOLD=0\nKFB_SETTLE=24\n' > "$X/ctl/settings.new"
+                settings_apply_live
+                epd_send FULL || true
+                status_write ;;
             mode_fast)
-                printf 'KFB_SMOOTH=4\nKFB_MODE=2\nKFB_HOLD=0\nKFB_SETTLE=15\n' > "$X/ctl/settings.new"
+                printf 'KFB_SMOOTH=1\nKFB_MODE=2\nKFB_HOLD=0\nKFB_SETTLE=18\n' > "$X/ctl/settings.new"
                 settings_apply_live
                 status_write ;;
             mode_clear)

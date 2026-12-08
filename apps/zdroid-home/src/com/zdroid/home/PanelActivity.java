@@ -65,11 +65,11 @@ public class PanelActivity extends Activity {
     private int mLightMax = 24;
     private boolean mWifi = false;
     private boolean mInvert = false;
-    private boolean mFastMode = false;
+    private boolean mHdMode = false;
     private boolean mUiTilesInited = false;
     private boolean mUiWifi = false;
     private boolean mUiInvert = false;
-    private boolean mUiFastMode = false;
+    private boolean mUiHdMode = false;
     private long mLastLightEditMs = -10000L;
     private long mLastModeEditMs = -10000L;
     private long mLastInvertEditMs = -10000L;
@@ -277,17 +277,17 @@ public class PanelActivity extends Activity {
             }
         });
 
-        mTileMode = makeTile("清晰模式", "○ 文字锐利 · 点切极速");
+        mTileMode = makeTile("清晰模式", "文字锐利 · 点切高清");
         mTileModeTitle = (TextView) mTileMode.getChildAt(0);
         mTileModeSub = (TextView) mTileMode.getChildAt(1);
         mTileMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 mLastModeEditMs = SystemClock.elapsedRealtime();
-                mFastMode = !mFastMode;
+                mHdMode = !mHdMode;
                 updateTilesUi();
-                HostBridge.sendCmd(mFastMode ? "mode_fast" : "mode_clear");
-                showFeedback(mFastMode ? "已切换：极速模式" : "已切换：清晰模式");
+                HostBridge.sendCmd(mHdMode ? "mode_hd" : "mode_clear");
+                showFeedback(mHdMode ? "已切换：高清模式" : "已切换：清晰模式");
             }
         });
 
@@ -303,7 +303,7 @@ public class PanelActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         row2Lp.setMargins(0, dp(10), 0, dp(14));
 
-        mTileInvert = makeTile("夜间反色", "○ 已关闭");
+        mTileInvert = makeTile("夜间反色", "已关闭");
         mTileInvertTitle = (TextView) mTileInvert.getChildAt(0);
         mTileInvertSub = (TextView) mTileInvert.getChildAt(1);
         mTileInvert.setOnClickListener(new View.OnClickListener() {
@@ -317,7 +317,7 @@ public class PanelActivity extends Activity {
             }
         });
 
-        mTileWifi = makeTile("Wi-Fi", "○ 已关闭");
+        mTileWifi = makeTile("Wi-Fi", "已关闭");
         mTileWifiTitle = (TextView) mTileWifi.getChildAt(0);
         mTileWifiSub = (TextView) mTileWifi.getChildAt(1);
         mTileWifi.setOnClickListener(new View.OnClickListener() {
@@ -520,7 +520,7 @@ public class PanelActivity extends Activity {
             mInvert = st.invert;
         }
         if (now - mLastModeEditMs > 3000L) {
-            mFastMode = st.fastMode;
+            mHdMode = st.hdMode;
         }
 
         StringBuilder hdr = new StringBuilder();
@@ -545,25 +545,25 @@ public class PanelActivity extends Activity {
     }
 
     private void updateTilesUi() {
-        if (!mUiTilesInited || mUiFastMode != mFastMode) {
-            mUiFastMode = mFastMode;
+        if (!mUiTilesInited || mUiHdMode != mHdMode) {
+            mUiHdMode = mHdMode;
             styleTile(mTileMode, mTileModeTitle, mTileModeSub,
-                    mFastMode ? "极速模式" : "清晰模式",
-                    mFastMode ? "● 高帧流畅 · 点切清晰" : "○ 文字锐利 · 点切极速",
-                    mFastMode);
+                    mHdMode ? "高清模式" : "清晰模式",
+                    mHdMode ? "[已开启] 16级灰阶" : "文字锐利 · 点切高清",
+                    mHdMode);
         }
         if (!mUiTilesInited || mUiInvert != mInvert) {
             mUiInvert = mInvert;
             styleTile(mTileInvert, mTileInvertTitle, mTileInvertSub,
                     "夜间反色",
-                    mInvert ? "● 已开启" : "○ 已关闭",
+                    mInvert ? "[已开启]" : "已关闭",
                     mInvert);
         }
         if (!mUiTilesInited || mUiWifi != mWifi) {
             mUiWifi = mWifi;
             styleTile(mTileWifi, mTileWifiTitle, mTileWifiSub,
                     "Wi-Fi",
-                    mWifi ? "● 已开启" : "○ 已关闭",
+                    mWifi ? "[已开启]" : "已关闭",
                     mWifi);
         }
         mUiTilesInited = true;
