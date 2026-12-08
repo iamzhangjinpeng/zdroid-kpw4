@@ -20,6 +20,7 @@ public final class ApkPkgReader {
     private static final int RES_XML_START_ELEMENT_TYPE = 0x0102;
     private static final int FLAG_UTF8 = 0x00000100;
     private static final int TYPE_STRING = 0x03;
+    private static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 
     private ApkPkgReader() {}
 
@@ -50,7 +51,10 @@ public final class ApkPkgReader {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 byte[] buf = new byte[4096];
                 int n;
+                int total = 0;
                 while ((n = is.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_MANIFEST_BYTES) return null;
                     baos.write(buf, 0, n);
                 }
                 xml = baos.toByteArray();
@@ -78,7 +82,7 @@ public final class ApkPkgReader {
             int chunkType = bb.getShort(pos) & 0xFFFF;
             int headerSize = bb.getShort(pos + 2) & 0xFFFF;
             int chunkSize = bb.getInt(pos + 4);
-            if (chunkSize < 8 || pos + chunkSize > xml.length) break;
+            if (chunkSize < 8 || chunkSize > xml.length - pos) break;
 
             if (chunkType == RES_STRING_POOL_TYPE && strings == null) {
                 strings = parseStringPool(xml, bb, pos, headerSize, chunkSize);
@@ -151,7 +155,7 @@ public final class ApkPkgReader {
                     if (p >= chunkEnd) continue;
                     u8len = ((u8len & 0x7F) << 8) | (xml[p++] & 0xFF);
                 }
-                if (p + u8len <= chunkEnd) {
+                if (u8len >= 0 && u8len <= chunkEnd - p) {
                     out[i] = new String(xml, p, u8len, StandardCharsets.UTF_8);
                 }
             } else {
@@ -164,9 +168,8 @@ public final class ApkPkgReader {
                     charLen = ((charLen & 0x7FFF) << 16) | (bb.getShort(p) & 0xFFFF);
                     p += 2;
                 }
-                int byteLen = charLen * 2;
-                if (p + byteLen <= chunkEnd) {
-                    out[i] = new String(xml, p, byteLen, StandardCharsets.UTF_16LE);
+                if (charLen >= 0 && charLen <= (chunkEnd - p) / 2) {
+                    out[i] = new String(xml, p, charLen * 2, StandardCharsets.UTF_16LE);
                 }
             }
         }

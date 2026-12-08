@@ -162,7 +162,8 @@ public class HomeActivity extends Activity {
 
         mCountView = new TextView(this);
         mCountView.setText("ZDroid KPW4");
-        mCountView.setTextColor(0xFF666666);
+        mCountView.setTextColor(0xFF444444);
+        mCountView.setBackgroundColor(Color.WHITE);
         mCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         mCountView.setPadding(0, dp(2), 0, 0);
         rightCol.addView(mCountView);
@@ -519,6 +520,7 @@ public class HomeActivity extends Activity {
             mHandler.removeCallbacks(mResetCountRunnable);
         }
         mCountView.setText("正在卸载「" + label + "」…");
+        mCountView.invalidate();
 
         HostBridge.uninstallAppAsync(pkg, new HostBridge.UninstallCallback() {
             @Override
@@ -531,11 +533,13 @@ public class HomeActivity extends Activity {
                         populateShelf();
                         refreshStatus();
                         mCountView.setText(ok ? "已卸载「" + label + "」" : "卸载「" + label + "」失败");
+                        mCountView.invalidate();
                         mResetCountRunnable = new Runnable() {
                             @Override
                             public void run() {
                                 if (!mUninstalling && !isFinishing()) {
                                     mCountView.setText(mDefaultCountText);
+                                    mCountView.invalidate();
                                 }
                             }
                         };

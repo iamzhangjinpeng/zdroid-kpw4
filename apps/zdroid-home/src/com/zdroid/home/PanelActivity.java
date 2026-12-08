@@ -65,6 +65,10 @@ public class PanelActivity extends Activity {
     private boolean mWifi = false;
     private boolean mInvert = false;
     private boolean mFastMode = false;
+    private boolean mUiTilesInited = false;
+    private boolean mUiWifi = false;
+    private boolean mUiInvert = false;
+    private boolean mUiFastMode = false;
     private long mLastLightEditMs = 0L;
     private long mLastModeEditMs = 0L;
     private long mLastInvertEditMs = 0L;
@@ -472,7 +476,7 @@ public class PanelActivity extends Activity {
         if (now - mLastLightEditMs > 3000L) {
             mLight = st.light;
         }
-        if (now - mLastWifiEditMs > 3000L) {
+        if (now - mLastWifiEditMs > 1100L) {
             mWifi = st.wifi;
         }
         if (now - mLastInvertEditMs > 3000L) {
@@ -504,18 +508,28 @@ public class PanelActivity extends Activity {
     }
 
     private void updateTilesUi() {
-        styleTile(mTileMode, mTileModeTitle, mTileModeSub,
-                mFastMode ? "极速模式" : "清晰模式",
-                mFastMode ? "● 高帧流畅 · 点切清晰" : "○ 文字锐利 · 点切极速",
-                mFastMode);
-        styleTile(mTileInvert, mTileInvertTitle, mTileInvertSub,
-                "夜间反色",
-                mInvert ? "● 已开启" : "○ 已关闭",
-                mInvert);
-        styleTile(mTileWifi, mTileWifiTitle, mTileWifiSub,
-                "Wi-Fi",
-                mWifi ? "● 已开启" : "○ 已关闭",
-                mWifi);
+        if (!mUiTilesInited || mUiFastMode != mFastMode) {
+            mUiFastMode = mFastMode;
+            styleTile(mTileMode, mTileModeTitle, mTileModeSub,
+                    mFastMode ? "极速模式" : "清晰模式",
+                    mFastMode ? "● 高帧流畅 · 点切清晰" : "○ 文字锐利 · 点切极速",
+                    mFastMode);
+        }
+        if (!mUiTilesInited || mUiInvert != mInvert) {
+            mUiInvert = mInvert;
+            styleTile(mTileInvert, mTileInvertTitle, mTileInvertSub,
+                    "夜间反色",
+                    mInvert ? "● 已开启" : "○ 已关闭",
+                    mInvert);
+        }
+        if (!mUiTilesInited || mUiWifi != mWifi) {
+            mUiWifi = mWifi;
+            styleTile(mTileWifi, mTileWifiTitle, mTileWifiSub,
+                    "Wi-Fi",
+                    mWifi ? "● 已开启" : "○ 已关闭",
+                    mWifi);
+        }
+        mUiTilesInited = true;
     }
 
     private void styleTile(LinearLayout box, TextView t1, TextView t2,

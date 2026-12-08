@@ -125,7 +125,7 @@ weread_clean_cache() {
 
 # 从待安装 APK 精确解析包名（纯 Java AXML 解析，不依赖 aapt）
 apk_read_pkg() { # container_apk_path
-    _ap=$(adb_sh_t 15 "CLASSPATH=/system/priv-app/ZDroidHome/ZDroidHome.apk app_process /system/bin com.zdroid.home.ApkPkgReader '$1'" 2>/dev/null | tr -d '\r' | head -n 1)
+    _ap=$(adb_sh_t 15 "CLASSPATH=/system/priv-app/ZDroidHome/ZDroidHome.apk app_process /system/bin com.zdroid.home.ApkPkgReader '$1'" 2>/dev/null | tr -d '\r' | tail -n 1)
     case "$_ap" in
         ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) echo "" ;;
         *.*) echo "$_ap" ;;
@@ -140,7 +140,7 @@ apk_is_user_pkg() { # pkg
         *.*) ;;
         *)   return 1 ;;
     esac
-    adb_sh_t 15 'pm list packages -3' 2>/dev/null | tr -d '\r' | grep -qx "package:$1"
+    adb_sh_t 15 'pm list packages -3' 2>/dev/null | tr -d '\r' | grep -Fqx "package:$1"
 }
 
 # 扫描 /mnt/us/zdroid-apks/*.apk 自动安装或升降级覆盖（支持任意用户 App 精准降级，不误删微信读书）

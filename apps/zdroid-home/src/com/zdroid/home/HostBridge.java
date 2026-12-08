@@ -141,35 +141,44 @@ public final class HostBridge {
             if (cb != null) cb.onUninstallResult(false, pkg);
             return;
         }
+        // Snapshot prior result and enqueue command on IO, then poll on a dedicated daemon thread
+        // so long pm uninstall operations never block other panel/home HostBridge commands.
         IO.execute(new Runnable() {
             @Override
             public void run() {
-                String prev = readFirstLine(UNINSTALL_RESULT_FILE);
-                long prevMod = new File(UNINSTALL_RESULT_FILE).lastModified();
+                final String prev = readFirstLine(UNINSTALL_RESULT_FILE);
+                final long prevMod = new File(UNINSTALL_RESULT_FILE).lastModified();
                 writeFifo("uninstall " + pkg);
 
-                String okPrefix = "OK|" + pkg + "|";
-                String errPrefix = "ERR|" + pkg + "|";
-                long deadline = System.currentTimeMillis() + 20000L;
-                while (System.currentTimeMillis() < deadline) {
-                    sleepQuiet(250L);
-                    File f = new File(UNINSTALL_RESULT_FILE);
-                    if (!f.exists()) continue;
-                    String line = readFirstLine(UNINSTALL_RESULT_FILE);
-                    long mod = f.lastModified();
-                    if (line == null) continue;
-                    if (!line.equals(prev) || mod != prevMod) {
-                        if (line.startsWith(okPrefix)) {
-                            if (cb != null) cb.onUninstallResult(true, pkg);
-                            return;
+                Thread waiter = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String okPrefix = "OK|" + pkg + "|";
+                        String errPrefix = "ERR|" + pkg + "|";
+                        long deadline = System.currentTimeMillis() + 20000L;
+                        while (System.currentTimeMillis() < deadline) {
+                            sleepQuiet(250L);
+                            File f = new File(UNINSTALL_RESULT_FILE);
+                            if (!f.exists()) continue;
+                            String line = readFirstLine(UNINSTALL_RESULT_FILE);
+                            long mod = f.lastModified();
+                            if (line == null) continue;
+                            if (!line.equals(prev) || mod != prevMod) {
+                                if (line.startsWith(okPrefix)) {
+                                    if (cb != null) cb.onUninstallResult(true, pkg);
+                                    return;
+                                }
+                                if (line.startsWith(errPrefix)) {
+                                    if (cb != null) cb.onUninstallResult(false, pkg);
+                                    return;
+                                }
+                            }
                         }
-                        if (line.startsWith(errPrefix)) {
-                            if (cb != null) cb.onUninstallResult(false, pkg);
-                            return;
-                        }
+                        if (cb != null) cb.onUninstallResult(false, pkg);
                     }
-                }
-                if (cb != null) cb.onUninstallResult(false, pkg);
+                }, "zdroid-uninstall-wait");
+                waiter.setDaemon(true);
+                waiter.start();
             }
         });
     }
