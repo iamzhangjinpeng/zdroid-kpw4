@@ -194,6 +194,7 @@ cmd_listen() {
                 _nv=1; [ "${KFB_INVERT:-0}" = 1 ] && _nv=0
                 echo "KFB_INVERT=$_nv" > "$X/ctl/settings.new"
                 settings_apply_live
+                epd_send FULL || true
                 status_write ;;
             status) ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
             apply)  settings_apply_live; status_write ;;
@@ -250,6 +251,7 @@ cmd_listen() {
             mode_clear)
                 printf 'KFB_SMOOTH=0\nKFB_MODE=0\nKFB_HOLD=0\nKFB_SETTLE=18\n' > "$X/ctl/settings.new"
                 settings_apply_live
+                epd_send FULL || true
                 status_write ;;
             panel_android)
                 # 兜底：若点了 vdminipanel 底部 Full Panel，则切换夜间反色并整屏刷新

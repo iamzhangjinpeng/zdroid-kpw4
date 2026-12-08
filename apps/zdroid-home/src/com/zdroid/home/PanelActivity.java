@@ -66,6 +66,9 @@ public class PanelActivity extends Activity {
     private boolean mInvert = false;
     private boolean mFastMode = false;
     private long mLastLightEditMs = 0L;
+    private long mLastModeEditMs = 0L;
+    private long mLastInvertEditMs = 0L;
+    private long mLastWifiEditMs = 0L;
     private Runnable mPendingLightCmd;
 
     @Override
@@ -86,6 +89,10 @@ public class PanelActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (mFeedback != null) {
+            mFeedback.setText("");
+            mFeedback.invalidate();
+        }
         applyStatus(HostBridge.readStatusSync());
         refreshStatus(220L);
     }
@@ -261,12 +268,13 @@ public class PanelActivity extends Activity {
             }
         });
 
-        mTileMode = makeTile("清晰模式", "文字锐利 · 点切极速");
+        mTileMode = makeTile("清晰模式", "○ 文字锐利 · 点切极速");
         mTileModeTitle = (TextView) mTileMode.getChildAt(0);
         mTileModeSub = (TextView) mTileMode.getChildAt(1);
         mTileMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                mLastModeEditMs = System.currentTimeMillis();
                 mFastMode = !mFastMode;
                 updateTilesUi();
                 HostBridge.sendCmd(mFastMode ? "mode_fast" : "mode_clear");
@@ -274,7 +282,7 @@ public class PanelActivity extends Activity {
             }
         });
 
-        LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, dp(62), 1.0f);
+        LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, dp(66), 1.0f);
         row1.addView(tileFull, tileLp);
         row1.addView(makeHSpacer(dp(10)));
         row1.addView(mTileMode, tileLp);
@@ -286,29 +294,32 @@ public class PanelActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         row2Lp.setMargins(0, dp(10), 0, dp(14));
 
-        mTileInvert = makeTile("夜间反色", "已关闭");
+        mTileInvert = makeTile("夜间反色", "○ 已关闭");
         mTileInvertTitle = (TextView) mTileInvert.getChildAt(0);
         mTileInvertSub = (TextView) mTileInvert.getChildAt(1);
         mTileInvert.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                mLastInvertEditMs = System.currentTimeMillis();
                 mInvert = !mInvert;
                 updateTilesUi();
                 HostBridge.sendCmd("invert");
+                showFeedback(mInvert ? "已开启：夜间反色" : "已关闭：夜间反色");
             }
         });
 
-        mTileWifi = makeTile("Wi-Fi", "已关闭");
+        mTileWifi = makeTile("Wi-Fi", "○ 已关闭");
         mTileWifiTitle = (TextView) mTileWifi.getChildAt(0);
         mTileWifiSub = (TextView) mTileWifi.getChildAt(1);
         mTileWifi.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                mLastWifiEditMs = System.currentTimeMillis();
                 mWifi = !mWifi;
                 updateTilesUi();
                 HostBridge.sendCmd(mWifi ? "wifi 1" : "wifi 0");
                 showFeedback(mWifi ? "已请求开启 Wi-Fi" : "已请求关闭 Wi-Fi");
-                refreshStatus(1100L);
+                refreshStatus(1400L);
             }
         });
 
@@ -455,14 +466,21 @@ public class PanelActivity extends Activity {
 
     private void applyStatus(HostBridge.Status st) {
         if (st == null || !st.valid) return;
+        long now = System.currentTimeMillis();
         mLightMax = st.lightMax;
-        // Never overwrite user's active brightness adjustment with an older host snapshot
-        if (System.currentTimeMillis() - mLastLightEditMs > 3000L) {
+        // Never overwrite user's active edits with an older host snapshot
+        if (now - mLastLightEditMs > 3000L) {
             mLight = st.light;
         }
-        mWifi = st.wifi;
-        mInvert = st.invert;
-        mFastMode = st.fastMode;
+        if (now - mLastWifiEditMs > 3000L) {
+            mWifi = st.wifi;
+        }
+        if (now - mLastInvertEditMs > 3000L) {
+            mInvert = st.invert;
+        }
+        if (now - mLastModeEditMs > 3000L) {
+            mFastMode = st.fastMode;
+        }
 
         StringBuilder hdr = new StringBuilder();
         hdr.append(nowTime());
@@ -488,29 +506,35 @@ public class PanelActivity extends Activity {
     private void updateTilesUi() {
         styleTile(mTileMode, mTileModeTitle, mTileModeSub,
                 mFastMode ? "极速模式" : "清晰模式",
-                mFastMode ? "高帧流畅 · 点切清晰" : "文字锐利 · 点切极速",
+                mFastMode ? "● 高帧流畅 · 点切清晰" : "○ 文字锐利 · 点切极速",
                 mFastMode);
         styleTile(mTileInvert, mTileInvertTitle, mTileInvertSub,
                 "夜间反色",
-                mInvert ? "已开启" : "已关闭",
+                mInvert ? "● 已开启" : "○ 已关闭",
                 mInvert);
         styleTile(mTileWifi, mTileWifiTitle, mTileWifiSub,
                 "Wi-Fi",
-                mWifi ? "已开启" : "已关闭",
+                mWifi ? "● 已开启" : "○ 已关闭",
                 mWifi);
     }
 
     private void styleTile(LinearLayout box, TextView t1, TextView t2,
                            String title, String sub, boolean active) {
+        // Pure paper-white background in both states avoids heavy black<->white DU ghosting on E-Ink;
+        // thick 3dp solid black border + bold black indicator makes active state unmistakable.
         t1.setText(title);
         t2.setText(sub);
-        t1.setTextColor(active ? Color.WHITE : Color.BLACK);
-        t2.setTextColor(active ? 0xFFEEEEEE : 0xFF444444);
+        t1.setTextColor(Color.BLACK);
+        t2.setTextColor(active ? Color.BLACK : 0xFF222222);
+        t2.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(active ? 0xFF111111 : Color.WHITE);
+        bg.setColor(Color.WHITE);
         bg.setCornerRadius(dp(8));
-        bg.setStroke(dp(1.5f), 0xFF111111);
+        bg.setStroke(active ? dp(3) : dp(1.5f), active ? Color.BLACK : 0xFF444444);
         box.setBackground(bg);
+        t1.invalidate();
+        t2.invalidate();
+        box.invalidate();
     }
 
     private LinearLayout makeTile(String title, String sub) {
@@ -522,23 +546,29 @@ public class PanelActivity extends Activity {
         TextView t1 = new TextView(this);
         t1.setText(title);
         t1.setTextColor(Color.BLACK);
+        t1.setBackgroundColor(Color.WHITE);
         t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         t1.setTypeface(Typeface.DEFAULT_BOLD);
         t1.setGravity(Gravity.CENTER);
-        box.addView(t1);
+        t1.setSingleLine(true);
+        box.addView(t1, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView t2 = new TextView(this);
         t2.setText(sub);
-        t2.setTextColor(0xFF444444);
-        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t2.setTextColor(0xFF222222);
+        t2.setBackgroundColor(Color.WHITE);
+        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t2.setGravity(Gravity.CENTER);
-        t2.setPadding(0, dp(2), 0, 0);
-        box.addView(t2);
+        t2.setSingleLine(true);
+        t2.setPadding(0, dp(3), 0, 0);
+        box.addView(t2, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.WHITE);
         bg.setCornerRadius(dp(8));
-        bg.setStroke(dp(1.5f), 0xFF111111);
+        bg.setStroke(dp(1.5f), 0xFF444444);
         box.setBackground(bg);
         return box;
     }
@@ -575,6 +605,7 @@ public class PanelActivity extends Activity {
 
     private void showFeedback(String msg) {
         mFeedback.setText(msg);
+        mFeedback.invalidate();
     }
 
     private String nowTime() {

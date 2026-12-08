@@ -387,9 +387,9 @@ weread_after_boot() {
         weread_protect
         t "after_boot: ready"
 
-        # 在 after_boot 自身进程内给微信读书冷启动留足 25 秒全速 996MHz（受 afterboot.pid 追踪，退出时可干净终止）
+        # 在 after_boot 自身进程内给微信读书冷启动留足 45 秒全速 996MHz（覆盖首屏书架同步与首个整点 TIME_TICK，受 afterboot.pid 追踪）
         _si=0
-        while [ "$_si" -lt 5 ]; do
+        while [ "$_si" -lt 9 ]; do
             sleep 5
             _p=$(cat "$W/pid" 2>/dev/null)
             [ -n "$_p" ] && [ "$_p" = "$_p0" ] && kill -0 "$_p" 2>/dev/null || return 0
@@ -398,13 +398,7 @@ weread_after_boot() {
         if [ ! -f "$W/frozen" ]; then
             kpw4_cpu_restore
             kpw4_cpu_tune_on
-            if [ ! -f "$W/saver_frozen" ]; then
-                weread_protect
-                # 微信读书稳定后再温和回收 ZDroidHome UI 内存（绝不 force-stop，避免断掉面板监听）
-                if pidof com.zdroid.home >/dev/null 2>&1; then
-                    adb_sh_t 10 'am send-trim-memory com.zdroid.home COMPLETE' >/dev/null 2>&1 || true
-                fi
-            fi
+            [ ! -f "$W/saver_frozen" ] && weread_protect
             t "after_boot: settled (cpu restored)"
         fi
         return 0
