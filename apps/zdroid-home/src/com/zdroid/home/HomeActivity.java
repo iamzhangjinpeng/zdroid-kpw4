@@ -2,10 +2,12 @@ package com.zdroid.home;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -69,6 +71,7 @@ public class HomeActivity extends Activity {
     private boolean mUninstalling = false;
     private String mDefaultCountText = "ZDroid KPW4";
     private Runnable mResetCountRunnable;
+    private Runnable mResetKindleRunnable;
     private float mDensity = 2.0f;
 
     @Override
@@ -89,6 +92,10 @@ public class HomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         overridePendingTransition(0, 0);
+        if (mResetKindleRunnable != null) {
+            mHandler.removeCallbacks(mResetKindleRunnable);
+            mResetKindleRunnable = null;
+        }
         if (mBtnKindle != null) {
             mBtnKindle.setText("返回 Kindle");
             mBtnKindle.setEnabled(true);
@@ -99,10 +106,18 @@ public class HomeActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        mDensity = getResources().getDisplayMetrics().density;
+        dismissUninstallDialog();
+        populateShelf();
+    }
+
+    @Override
     protected void onDestroy() {
-        if (mResetCountRunnable != null) {
-            mHandler.removeCallbacks(mResetCountRunnable);
-        }
+        mHandler.removeCallbacksAndMessages(null);
+        mResetCountRunnable = null;
+        mResetKindleRunnable = null;
         dismissUninstallDialog();
         super.onDestroy();
     }
@@ -165,6 +180,9 @@ public class HomeActivity extends Activity {
         mCountView.setTextColor(0xFF444444);
         mCountView.setBackgroundColor(Color.WHITE);
         mCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        mCountView.setSingleLine(true);
+        mCountView.setEllipsize(TextUtils.TruncateAt.END);
+        mCountView.setMaxWidth(dp(260));
         mCountView.setPadding(0, dp(2), 0, 0);
         rightCol.addView(mCountView);
 
@@ -225,6 +243,18 @@ public class HomeActivity extends Activity {
                 mBtnKindle.setText("正在返回…");
                 mBtnKindle.setEnabled(false);
                 HostBridge.sendCmd("exit");
+                if (mResetKindleRunnable != null) {
+                    mHandler.removeCallbacks(mResetKindleRunnable);
+                }
+                mResetKindleRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        mBtnKindle.setText("返回 Kindle");
+                        mBtnKindle.setEnabled(true);
+                    }
+                };
+                mHandler.postDelayed(mResetKindleRunnable, 2500L);
             }
         });
 
@@ -430,7 +460,7 @@ public class HomeActivity extends Activity {
     }
 
     private void showUninstallDialog(final String pkg, final String label, boolean isWeRead) {
-        if (mUninstalling || isFinishing()) return;
+        if (mUninstalling || isFinishing() || isDestroyed()) return;
         dismissUninstallDialog();
 
         final Dialog dlg = new Dialog(this);
@@ -509,6 +539,15 @@ public class HomeActivity extends Activity {
             win.setLayout(dlgW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
 
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (mUninstallDialog == dlg) {
+                    mUninstallDialog = null;
+                }
+            }
+        });
+
         mUninstallDialog = dlg;
         dlg.show();
     }
@@ -529,7 +568,7 @@ public class HomeActivity extends Activity {
                     @Override
                     public void run() {
                         mUninstalling = false;
-                        if (isFinishing()) return;
+                        if (isFinishing() || isDestroyed()) return;
                         populateShelf();
                         refreshStatus();
                         mCountView.setText(ok ? "已卸载「" + label + "」" : "卸载「" + label + "」失败");
@@ -537,7 +576,7 @@ public class HomeActivity extends Activity {
                         mResetCountRunnable = new Runnable() {
                             @Override
                             public void run() {
-                                if (!mUninstalling && !isFinishing()) {
+                                if (!mUninstalling && !isFinishing() && !isDestroyed()) {
                                     mCountView.setText(mDefaultCountText);
                                     mCountView.invalidate();
                                 }
@@ -584,6 +623,7 @@ public class HomeActivity extends Activity {
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (isFinishing() || isDestroyed()) return;
                         applyStatusText(st);
                     }
                 });

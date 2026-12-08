@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -69,11 +70,13 @@ public class PanelActivity extends Activity {
     private boolean mUiWifi = false;
     private boolean mUiInvert = false;
     private boolean mUiFastMode = false;
-    private long mLastLightEditMs = 0L;
-    private long mLastModeEditMs = 0L;
-    private long mLastInvertEditMs = 0L;
-    private long mLastWifiEditMs = 0L;
+    private long mLastLightEditMs = -10000L;
+    private long mLastModeEditMs = -10000L;
+    private long mLastInvertEditMs = -10000L;
+    private long mLastWifiEditMs = -10000L;
     private Runnable mPendingLightCmd;
+    private Runnable mResetCleanRunnable;
+    private Runnable mFinishRunnable;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -93,6 +96,14 @@ public class PanelActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (mFinishRunnable != null) {
+            mHandler.removeCallbacks(mFinishRunnable);
+            mFinishRunnable = null;
+        }
+        if (mBtnKindle != null) {
+            mBtnKindle.setEnabled(true);
+            mBtnKindle.setText("返回 Kindle");
+        }
         if (mFeedback != null) {
             mFeedback.setText("");
             mFeedback.invalidate();
@@ -115,10 +126,10 @@ public class PanelActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (mPendingLightCmd != null) {
-            mHandler.removeCallbacks(mPendingLightCmd);
-            mPendingLightCmd = null;
-        }
+        mHandler.removeCallbacksAndMessages(null);
+        mPendingLightCmd = null;
+        mResetCleanRunnable = null;
+        mFinishRunnable = null;
         super.onDestroy();
     }
 
@@ -168,7 +179,7 @@ public class PanelActivity extends Activity {
                 finish();
             }
         });
-        hdr.addView(closeBtn, new LinearLayout.LayoutParams(dp(38), dp(34)));
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
         mCard.addView(hdr);
 
         mCard.addView(makeDivider(dp(10), dp(12)));
@@ -194,7 +205,8 @@ public class PanelActivity extends Activity {
         mLightLabel.setTypeface(Typeface.DEFAULT_BOLD);
         mLightLabel.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         mLightLabel.setSingleLine(true);
-        flHdr.addView(mLightLabel, new LinearLayout.LayoutParams(dp(120), dp(24)));
+        mLightLabel.setMinHeight(dp(24));
+        flHdr.addView(mLightLabel, new LinearLayout.LayoutParams(dp(120), ViewGroup.LayoutParams.WRAP_CONTENT));
         mCard.addView(flHdr);
 
         LinearLayout flRow = new LinearLayout(this);
@@ -262,13 +274,8 @@ public class PanelActivity extends Activity {
         tileFull.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                HostBridge.sendCmdDelayed("full", 180L);
                 finish();
-                mHandler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        HostBridge.sendCmd("full");
-                    }
-                }, 180L);
             }
         });
 
@@ -278,7 +285,7 @@ public class PanelActivity extends Activity {
         mTileMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                mLastModeEditMs = System.currentTimeMillis();
+                mLastModeEditMs = SystemClock.elapsedRealtime();
                 mFastMode = !mFastMode;
                 updateTilesUi();
                 HostBridge.sendCmd(mFastMode ? "mode_fast" : "mode_clear");
@@ -304,7 +311,7 @@ public class PanelActivity extends Activity {
         mTileInvert.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                mLastInvertEditMs = System.currentTimeMillis();
+                mLastInvertEditMs = SystemClock.elapsedRealtime();
                 mInvert = !mInvert;
                 updateTilesUi();
                 HostBridge.sendCmd("invert");
@@ -318,12 +325,12 @@ public class PanelActivity extends Activity {
         mTileWifi.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                mLastWifiEditMs = System.currentTimeMillis();
+                mLastWifiEditMs = SystemClock.elapsedRealtime();
                 mWifi = !mWifi;
                 updateTilesUi();
                 HostBridge.sendCmd(mWifi ? "wifi 1" : "wifi 0");
                 showFeedback(mWifi ? "已请求开启 Wi-Fi" : "已请求关闭 Wi-Fi");
-                refreshStatus(1400L);
+                refreshStatus(3200L);
             }
         });
 
@@ -353,6 +360,10 @@ public class PanelActivity extends Activity {
         mBtnClean.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (mResetCleanRunnable != null) {
+                    mHandler.removeCallbacks(mResetCleanRunnable);
+                    mResetCleanRunnable = null;
+                }
                 mBtnClean.setEnabled(false);
                 mBtnClean.setText("清理中…");
                 // Keep feedback strip clean white while working so final text draws once with zero ghosting
@@ -363,17 +374,22 @@ public class PanelActivity extends Activity {
                         mHandler.post(new Runnable() {
                             @Override
                             public void run() {
+                                if (isFinishing() || isDestroyed()) return;
                                 mBtnClean.setEnabled(true);
                                 if (ok) {
                                     mBtnClean.setText("已释 " + freedMb + "MB");
                                     showFeedback("缓存清理完成 · 已释放 " + freedMb + " MB");
                                     refreshStatus(350L);
-                                    mHandler.postDelayed(new Runnable() {
+                                    mResetCleanRunnable = new Runnable() {
                                         @Override
                                         public void run() {
-                                            mBtnClean.setText("清缓存");
+                                            if (isFinishing() || isDestroyed()) return;
+                                            if (mBtnClean.isEnabled()) {
+                                                mBtnClean.setText("清缓存");
+                                            }
                                         }
-                                    }, 2800L);
+                                    };
+                                    mHandler.postDelayed(mResetCleanRunnable, 2800L);
                                 } else {
                                     mBtnClean.setText("清缓存");
                                     showFeedback("缓存清理超时，请重试");
@@ -393,12 +409,18 @@ public class PanelActivity extends Activity {
                 mBtnKindle.setText("正在返回…");
                 showFeedback("正在安全返回 Kindle 书架…");
                 HostBridge.sendCmd("exit");
-                mHandler.postDelayed(new Runnable() {
+                if (mFinishRunnable != null) {
+                    mHandler.removeCallbacks(mFinishRunnable);
+                }
+                mFinishRunnable = new Runnable() {
                     @Override
                     public void run() {
-                        finish();
+                        if (!isFinishing() && !isDestroyed()) {
+                            finish();
+                        }
                     }
-                }, 400L);
+                };
+                mHandler.postDelayed(mFinishRunnable, 350L);
             }
         });
 
@@ -434,7 +456,7 @@ public class PanelActivity extends Activity {
 
     private void setFrontlight(int value, boolean immediate) {
         final int clamped = Math.max(0, Math.min(mLightMax, value));
-        mLastLightEditMs = System.currentTimeMillis();
+        mLastLightEditMs = SystemClock.elapsedRealtime();
         mLight = clamped;
         updateLightUi();
 
@@ -461,6 +483,7 @@ public class PanelActivity extends Activity {
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (isFinishing() || isDestroyed()) return;
                         applyStatus(st);
                     }
                 });
@@ -470,13 +493,13 @@ public class PanelActivity extends Activity {
 
     private void applyStatus(HostBridge.Status st) {
         if (st == null || !st.valid) return;
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         mLightMax = st.lightMax;
         // Never overwrite user's active edits with an older host snapshot
         if (now - mLastLightEditMs > 3000L) {
             mLight = st.light;
         }
-        if (now - mLastWifiEditMs > 1100L) {
+        if (now - mLastWifiEditMs > 3000L) {
             mWifi = st.wifi;
         }
         if (now - mLastInvertEditMs > 3000L) {
@@ -679,7 +702,7 @@ public class PanelActivity extends Activity {
             mBgPaint.setStyle(Paint.Style.FILL);
             mTickWhite.setColor(Color.WHITE);
             mTickWhite.setStrokeWidth(Math.max(1f, 1.0f * density));
-            mTickBlack.setColor(0xFFBBBBBB);
+            mTickBlack.setColor(0xFF555555);
             mTickBlack.setStrokeWidth(Math.max(1f, 1.0f * density));
         }
 
@@ -687,6 +710,9 @@ public class PanelActivity extends Activity {
             int nm = Math.max(1, max);
             if (nm != mMax) {
                 mMax = nm;
+                if (mProgress > mMax) {
+                    mProgress = mMax;
+                }
                 invalidate();
             }
         }
@@ -732,16 +758,23 @@ public class PanelActivity extends Activity {
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
             int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_CANCEL) {
+                // Never commit cancel coordinates (often 0,0 -> pitch black frontlight); flush current level
+                if (mListener != null) {
+                    mListener.onChanged(mProgress, true);
+                }
+                return true;
+            }
             if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE
-                    || act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    || act == MotionEvent.ACTION_UP) {
                 float left = 2f * mDensity;
                 float usable = Math.max(1f, getWidth() - left * 2f);
                 float ratio = (ev.getX() - left) / usable;
                 if (ratio < 0f) ratio = 0f;
                 if (ratio > 1f) ratio = 1f;
                 int val = Math.round(ratio * mMax);
-                boolean done = (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL);
-                long now = System.currentTimeMillis();
+                boolean done = (act == MotionEvent.ACTION_UP);
+                long now = SystemClock.elapsedRealtime();
                 // On drag, throttle visual redraws to avoid DU ghosting smear; always commit on DOWN/UP
                 if (act == MotionEvent.ACTION_MOVE && (Math.abs(val - mProgress) < 2 || now - mLastMoveRedrawMs < 150L)) {
                     return true;

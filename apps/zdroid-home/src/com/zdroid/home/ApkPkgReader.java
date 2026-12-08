@@ -88,24 +88,28 @@ public final class ApkPkgReader {
                 strings = parseStringPool(xml, bb, pos, headerSize, chunkSize);
             } else if (chunkType == RES_XML_START_ELEMENT_TYPE && strings != null) {
                 // ResXMLTree_node (16 bytes) + ResXMLTree_attrExt (20 bytes)
-                int ext = pos + headerSize;
-                if (ext + 20 <= pos + chunkSize) {
+                if (headerSize >= 16 && headerSize <= chunkSize - 20) {
+                    int ext = pos + headerSize;
+                    int elemNsIdx = bb.getInt(ext);
                     int nameIdx = bb.getInt(ext + 4);
                     int attrStart = bb.getShort(ext + 8) & 0xFFFF;
                     int attrSize = bb.getShort(ext + 10) & 0xFFFF;
                     int attrCount = bb.getShort(ext + 12) & 0xFFFF;
                     String elemName = getString(strings, nameIdx);
-                    if ("manifest".equals(elemName) && attrSize >= 20) {
-                        int aPos = ext + attrStart;
+                    if (isEmptyNs(strings, elemNsIdx) && "manifest".equals(elemName)
+                            && attrSize >= 20 && attrStart <= chunkSize - headerSize) {
+                        long aPos = (long) ext + attrStart;
+                        long chunkEnd = (long) pos + chunkSize;
                         for (int i = 0; i < attrCount; i++) {
-                            int off = aPos + i * attrSize;
-                            if (off + 20 > pos + chunkSize) break;
+                            long offL = aPos + (long) i * attrSize;
+                            if (offL < aPos || offL + 20 > chunkEnd) break;
+                            int off = (int) offL;
                             int nsIdx = bb.getInt(off);
                             int aNameIdx = bb.getInt(off + 4);
                             int rawValIdx = bb.getInt(off + 8);
                             int valType = bb.get(off + 15) & 0xFF;
                             int valData = bb.getInt(off + 16);
-                            if (nsIdx == -1 && "package".equals(getString(strings, aNameIdx))) {
+                            if (isEmptyNs(strings, nsIdx) && "package".equals(getString(strings, aNameIdx))) {
                                 String pkg = getString(strings, rawValIdx);
                                 if (pkg == null && valType == TYPE_STRING) {
                                     pkg = getString(strings, valData);
@@ -129,12 +133,13 @@ public final class ApkPkgReader {
         int flags = bb.getInt(chunkStart + 16);
         int stringsStart = bb.getInt(chunkStart + 20);
         if (stringCount <= 0 || stringCount > 65536) return null;
+        if (stringsStart < headerSize || stringsStart >= chunkSize) return null;
 
         boolean isUtf8 = (flags & FLAG_UTF8) != 0;
         int offsetsBase = chunkStart + headerSize;
         int dataBase = chunkStart + stringsStart;
         int chunkEnd = chunkStart + chunkSize;
-        if (offsetsBase + stringCount * 4 > chunkEnd || dataBase >= chunkEnd) return null;
+        if (offsetsBase + stringCount * 4 > dataBase || dataBase >= chunkEnd) return null;
 
         String[] out = new String[stringCount];
         for (int i = 0; i < stringCount; i++) {
@@ -179,6 +184,10 @@ public final class ApkPkgReader {
     private static String getString(String[] pool, int idx) {
         if (pool == null || idx < 0 || idx >= pool.length) return null;
         return pool[idx];
+    }
+
+    private static boolean isEmptyNs(String[] pool, int idx) {
+        return idx == -1 || "".equals(getString(pool, idx));
     }
 
     private static boolean isValidPackageName(String pkg) {

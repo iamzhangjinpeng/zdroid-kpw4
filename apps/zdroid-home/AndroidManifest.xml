@@ -35,6 +35,7 @@
             android:exported="true"
             android:taskAffinity="com.zdroid.home.panel"
             android:launchMode="singleInstance"
+            android:noHistory="true"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
             android:theme="@style/Theme.ZDroidPanel" />
