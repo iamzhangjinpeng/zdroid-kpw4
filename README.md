@@ -112,10 +112,10 @@ sync
 ![KPW4 阅读手势与交互分布图](docs/images/gestures-guide.png)
 
 ### 1. 日常手势（0ms 单指翻页直通）
-- **顶部最上沿向下滑**：呼出本仓库自研的 **`ZDroidHome` 精简中文悬浮控制面板**（仅 32 KB 纯 Java、内核 `inotify` 零轮询触发、无半透明灰幕防残影）：
+- **顶部最上沿向下滑**：呼出本仓库自研的 **`ZDroidHome` 精简中文悬浮控制面板**（仅 28 KB 纯 Java、内核 `inotify` 零轮询触发、无半透明灰幕防残影）：
   - **前光亮度**：支持步长 `1` 的 `－`/`＋` 精细调光、直接点击分段进度条一帧跳转、一键关/开灯（记忆上次亮度）；
   - **核心开关**：整屏全刷、清晰/极速切换、夜间反色、Wi-Fi 开关；
-  - **快捷操作**：回书架桌面（Kindle 3 列书封网格，以后多装其他阅读 App 自动排入）、安全清缓存（不删书与登录态，底栏纯黑清晰提示释放 MB）、返回 Kindle（已默认校准东八区北京时间，调光/清缓存后自动触发整卡无闪 REAGL 净刷清残影）。
+  - **快捷操作**：回书架桌面（Kindle 3 列书封网格，以后多装其他阅读 App 自动排入）、安全清缓存（不删书与登录态，底栏纯黑清晰提示释放 MB）、返回 Kindle（已默认校准东八区北京时间，纯黑白分段条与空白底栏设计防叠影）。
 - **右上角长按 2 秒**：随时手动整屏全刷清残影（平时每翻 10 页也会自动全刷一次）。
 - **左下角或右下角长按 2 秒**：安全退出微信读书并返回 Kindle 原生书架（自动卸载镜像，退回后可直接插 USB 传书）。
 - **按电源键 / 合盖休眠（强烈推荐的日常用法）**：
@@ -145,7 +145,7 @@ sync
 |---|---|---|
 | **[xyc0677/veradroid-mini](https://github.com/xyc0677/veradroid-mini)**<br>（`veradroid-mini-legacy-0.1.0.tar.gz`） | • **15 个 KPW4 ARM 原生引擎二进制**（`assets/bin/`）：`veradroid-epd`、`veradroid-input`、`hwcomposer.kindle.so`、`libvdshim.so`、`vdkaf`、`vdkaf-sf`、`vdmemd`、`vdlmk`、`vdloopdio`、`vdminipanel`、`vdnocap`、`vdshutwatch`、`pivot_init`、`netd-hostnet`、`fbink`<br>• **KPW4 4.1.15 内核模块**（`assets/kmod/`）：`pw4-5151` / `pw4-5161001` / `pw4-5171003` / `pw4-5181` 的 `binder.ko` + `uinput.ko`，以及 `zram.ko` | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/bin/` 与 `assets/kmod/`，不进入 Git 源码树） |
 | **[xyc0677/veradroid](https://github.com/xyc0677/veradroid)**<br>（`VeraDroid-Offline-Legacy.zip` → `veradroid-legacy-0.9.5.tar.gz`） | • **Micro-AOSP 7.1.1 Cortex-A9 512MB rootfs 镜像**（`assets/rootfs/kpw4-rootfs.tar.gz`，124 MB，内置 `ro.vd.oec=2` 与 `VeraIME`；安装/启动时会自动移除原镜像自带桌面并换装本仓库自研 `ZDroidHome.apk`） | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/rootfs/`，不进入 Git 源码树） |
-| **本仓库自研源码** | `apps/zdroid-home/`（32 KB 纯 Java 自研桌面与控制面板 `runtime/ZDroidHome.apk`）、`config/zdroid.conf`、`runtime/**`、`entries/**`、`installer/install-kpw4.sh`、`tools/**`、`assets/MANIFEST.txt` | 直接托管在本 Git 仓库中 |
+| **本仓库自研源码** | `apps/zdroid-home/`（28 KB 纯 Java 自研桌面与控制面板 `runtime/ZDroidHome.apk`）、`config/zdroid.conf`、`runtime/**`、`entries/**`、`installer/install-kpw4.sh`、`tools/**`、`assets/MANIFEST.txt` | 直接托管在本 Git 仓库中 |
 | **用户自行准备（严禁入库）** | 微信读书墨水屏版 `2.1.2` APK（版权归腾讯公司所有）、Kindle 本机生成的 `zdroid-kpw4-sys.img`、个人 `user.conf` 与日志 | 仅留在用户本机与 Kindle 中 |
 
 > 如果你希望不依赖本仓库 Release 附件、完全自己从上面两个上游原始发布包重新提取底座，也可以使用内置脚本：
@@ -163,7 +163,7 @@ sync
 
 - **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），每 `3s` 清理镜像与底层块设备冗余页缓存，eMMC `128 KB` / loop `64 KB` 预读；实机 `kworker/u2` 从 **29% → 0.6%**，`kswapd0` 从 **3.3% → 0%**，主缺页频率降 **80 倍以上**。
 - **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=15`、`BOOST_MS=420`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
-- **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（仅 **32 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；分段黑白调光条（步长 `1`）+ 整卡无闪 REAGL 净刷抗残影；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
+- **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（仅 **28 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；分段黑白调光条（步长 `1`）+ 零灰幕防残影设计；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
 - **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的任意参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。
 - **编译桌面、热更新与上游跟踪**：
   ```sh

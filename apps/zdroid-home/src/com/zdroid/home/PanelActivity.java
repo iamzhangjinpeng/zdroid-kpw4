@@ -27,9 +27,9 @@ import java.util.Locale;
 
 /**
  * Minimal high-contrast top floating control panel for KPW4 e-ink.
- * - Pure black/white segmented frontlight bar (zero anti-aliased drag smear)
+ * - Pure black/white segmented frontlight bar (zero anti-aliased drag smear, step 1)
  * - mLastLightEditMs guard prevents async status reads from snapping brightness back
- * - Card-wide REAGL clean repaint (wfm=6, flash=0) after light/clean updates to eliminate DU ghosting
+ * - Blank-by-default crisp footer prevents overlapping text ghosting on DU updates
  */
 public class PanelActivity extends Activity {
     private static final String PREFS = "zdroid_panel";
