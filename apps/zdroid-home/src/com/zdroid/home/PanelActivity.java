@@ -82,11 +82,9 @@ public class PanelActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         mDensity = getResources().getDisplayMetrics().density;
-        if (!PanelTriggerService.sRunning) {
-            try {
-                startService(new Intent(this, PanelTriggerService.class));
-            } catch (Throwable ignored) {
-            }
+        try {
+            startService(new Intent(this, PanelTriggerService.class));
+        } catch (Throwable ignored) {
         }
         buildUi();
         applyStatus(HostBridge.readStatusSync());
@@ -408,19 +406,35 @@ public class PanelActivity extends Activity {
                 mBtnKindle.setEnabled(false);
                 mBtnKindle.setText("正在返回…");
                 showFeedback("正在安全返回 Kindle 书架…");
-                HostBridge.sendCmd("exit");
-                if (mFinishRunnable != null) {
-                    mHandler.removeCallbacks(mFinishRunnable);
-                }
-                mFinishRunnable = new Runnable() {
+                HostBridge.sendCmdWithRetry("exit", new HostBridge.SendCallback() {
                     @Override
-                    public void run() {
-                        if (!isFinishing() && !isDestroyed()) {
-                            finish();
-                        }
+                    public void onSent(final boolean ok) {
+                        mHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (ok) {
+                                    if (mFinishRunnable != null) {
+                                        mHandler.removeCallbacks(mFinishRunnable);
+                                    }
+                                    mFinishRunnable = new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (!isFinishing() && !isDestroyed()) {
+                                                finish();
+                                            }
+                                        }
+                                    };
+                                    mHandler.postDelayed(mFinishRunnable, 250L);
+                                } else {
+                                    mBtnKindle.setEnabled(true);
+                                    mBtnKindle.setText("返回 Kindle");
+                                    showFeedback("宿主守护未响应，请重试");
+                                }
+                            }
+                        });
                     }
-                };
-                mHandler.postDelayed(mFinishRunnable, 350L);
+                });
             }
         });
 

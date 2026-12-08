@@ -37,9 +37,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -70,6 +72,7 @@ public class HomeActivity extends Activity {
     private Dialog mUninstallDialog;
     private boolean mUninstalling = false;
     private String mDefaultCountText = "ZDroid KPW4";
+    private String mLastShelfSig = null;
     private Runnable mResetCountRunnable;
     private Runnable mResetKindleRunnable;
     private float mDensity = 2.0f;
@@ -100,9 +103,13 @@ public class HomeActivity extends Activity {
             mBtnKindle.setText("返回 Kindle");
             mBtnKindle.setEnabled(true);
         }
+        try {
+            startService(new Intent(this, PanelTriggerService.class));
+        } catch (Throwable ignored) {
+        }
         updateClock();
         refreshStatus();
-        populateShelf();
+        populateShelf(false);
     }
 
     @Override
@@ -110,7 +117,7 @@ public class HomeActivity extends Activity {
         super.onConfigurationChanged(newConfig);
         mDensity = getResources().getDisplayMetrics().density;
         dismissUninstallDialog();
-        populateShelf();
+        populateShelf(true);
     }
 
     @Override
@@ -242,19 +249,36 @@ public class HomeActivity extends Activity {
             public void onClick(View v) {
                 mBtnKindle.setText("正在返回…");
                 mBtnKindle.setEnabled(false);
-                HostBridge.sendCmd("exit");
                 if (mResetKindleRunnable != null) {
                     mHandler.removeCallbacks(mResetKindleRunnable);
                 }
-                mResetKindleRunnable = new Runnable() {
+                HostBridge.sendCmdWithRetry("exit", new HostBridge.SendCallback() {
                     @Override
-                    public void run() {
-                        if (isFinishing() || isDestroyed()) return;
-                        mBtnKindle.setText("返回 Kindle");
-                        mBtnKindle.setEnabled(true);
+                    public void onSent(final boolean ok) {
+                        mHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (!ok) {
+                                    mBtnKindle.setText("返回 Kindle");
+                                    mBtnKindle.setEnabled(true);
+                                    mCountView.setText("宿主守护未响应，请重试");
+                                    mCountView.invalidate();
+                                    return;
+                                }
+                                mResetKindleRunnable = new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        mBtnKindle.setText("返回 Kindle");
+                                        mBtnKindle.setEnabled(true);
+                                    }
+                                };
+                                mHandler.postDelayed(mResetKindleRunnable, 2500L);
+                            }
+                        });
                     }
-                };
-                mHandler.postDelayed(mResetKindleRunnable, 2500L);
+                });
             }
         });
 
@@ -269,20 +293,21 @@ public class HomeActivity extends Activity {
         setContentView(root);
     }
 
-    private void populateShelf() {
-        mGrid.removeAllViews();
-
-        PackageManager pm = getPackageManager();
+    private void populateShelf(boolean force) {
+        final PackageManager pm = getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN, null);
         query.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> raw = pm.queryIntentActivities(query, 0);
         List<ResolveInfo> apps = new ArrayList<ResolveInfo>();
+        final Map<String, String> labels = new HashMap<String, String>();
         if (raw != null) {
             for (ResolveInfo ri : raw) {
                 if (ri == null || ri.activityInfo == null) continue;
                 String pkg = ri.activityInfo.packageName;
                 if (pkg == null || HIDDEN_PKGS.contains(pkg)) continue;
                 apps.add(ri);
+                String key = pkg + "/" + ri.activityInfo.name;
+                labels.put(key, WEREAD_PKG.equals(pkg) ? "微信读书" : String.valueOf(ri.loadLabel(pm)));
             }
         }
 
@@ -295,11 +320,26 @@ public class HomeActivity extends Activity {
                 boolean wb = WEREAD_PKG.equals(pb);
                 if (wa && !wb) return -1;
                 if (!wa && wb) return 1;
-                String la = String.valueOf(a.loadLabel(pm));
-                String lb = String.valueOf(b.loadLabel(pm));
+                String la = labels.get(pa + "/" + a.activityInfo.name);
+                String lb = labels.get(pb + "/" + b.activityInfo.name);
+                if (la == null) la = "";
+                if (lb == null) lb = "";
                 return la.compareToIgnoreCase(lb);
             }
         });
+
+        StringBuilder sig = new StringBuilder();
+        for (ResolveInfo ri : apps) {
+            String key = ri.activityInfo.packageName + "/" + ri.activityInfo.name;
+            sig.append(key).append('=').append(labels.get(key)).append(';');
+        }
+        String newSig = sig.toString();
+        if (!force && newSig.equals(mLastShelfSig)) {
+            return;
+        }
+        mLastShelfSig = newSig;
+
+        mGrid.removeAllViews();
 
         mDefaultCountText = apps.isEmpty()
                 ? "共 0 个应用 · ZDroid KPW4"
@@ -337,7 +377,7 @@ public class HomeActivity extends Activity {
             final String pkg = ri.activityInfo.packageName;
             final String cls = ri.activityInfo.name;
             final boolean isWeRead = WEREAD_PKG.equals(pkg);
-            final String appLabel = isWeRead ? "微信读书" : String.valueOf(ri.loadLabel(pm));
+            final String appLabel = labels.get(pkg + "/" + cls);
             final boolean isUserApp = (ri.activityInfo.applicationInfo != null)
                     && ((ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) == 0);
 
@@ -569,7 +609,7 @@ public class HomeActivity extends Activity {
                     public void run() {
                         mUninstalling = false;
                         if (isFinishing() || isDestroyed()) return;
-                        populateShelf();
+                        populateShelf(true);
                         refreshStatus();
                         mCountView.setText(ok ? "已卸载「" + label + "」" : "卸载「" + label + "」失败");
                         mCountView.invalidate();

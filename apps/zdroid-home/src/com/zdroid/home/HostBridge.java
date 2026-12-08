@@ -33,7 +33,7 @@ public final class HostBridge {
     public static final String UNINSTALL_RESULT_FILE = CTL_DIR + "/uninstall.result";
     public static final String ACT_PANEL_FILE = HOME_DIR + "/act.panel";
 
-    private static final AtomicLong REQ_SEQ = new AtomicLong(1L);
+    private static final AtomicLong REQ_SEQ = new AtomicLong((System.nanoTime() & 0x7FFFFFFFL) + 1L);
 
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
@@ -78,6 +78,10 @@ public final class HostBridge {
         void onUninstallResult(boolean ok, String pkg);
     }
 
+    public interface SendCallback {
+        void onSent(boolean ok);
+    }
+
     private HostBridge() {}
 
     public static void sendCmd(final String cmd) {
@@ -92,6 +96,30 @@ public final class HostBridge {
                 if (afterSend != null) {
                     afterSend.run();
                 }
+            }
+        });
+    }
+
+    public static void sendCmdWithRetry(final String cmd, final SendCallback cb) {
+        IO.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (writeFifo(cmd)) {
+                    if (cb != null) cb.onSent(true);
+                    return;
+                }
+                SCHED.schedule(new Runnable() {
+                    @Override
+                    public void run() {
+                        IO.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                boolean ok = writeFifo(cmd);
+                                if (cb != null) cb.onSent(ok);
+                            }
+                        });
+                    }
+                }, 200L, TimeUnit.MILLISECONDS);
             }
         });
     }

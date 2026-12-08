@@ -35,6 +35,8 @@ profile_bytes() {
 
 # 原子锁：防看门狗 60s 周期或手动双击并发拉起多个 dex2oat
 _aot_allowed=0
+_odex_orig=
+_odex_keep=
 aot_acquire_lock() {
     _al="$W/aot.lock"
     if ! mkdir "$_al" 2>/dev/null; then
@@ -53,7 +55,7 @@ aot_acquire_lock() {
     fi
     echo $$ > "$_al/pid"
     echo $$ > "$W/aot.pid"
-    trap 'rm -f "$W/aot.pid" "$W/aot.lock/pid"; [ "${_aot_allowed:-0}" = 1 ] && rm -f "$X/aot.allow"; rmdir "$W/aot.lock" 2>/dev/null' EXIT
+    trap 'rm -f "$W/aot.pid" "$W/aot.lock/pid"; [ "${_aot_allowed:-0}" = 1 ] && rm -f "$X/aot.allow"; [ -n "${_odex_keep:-}" ] && [ -f "$_odex_keep" ] && [ -n "${_odex_orig:-}" ] && mv -f "$_odex_keep" "$_odex_orig" 2>/dev/null || true; rmdir "$W/aot.lock" 2>/dev/null' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     return 0

@@ -76,10 +76,13 @@ public class PanelTriggerService extends Service {
     }
 
     private void scheduleRetry() {
-        if (!sRunning || mHandler == null || mRetryCount >= MAX_RETRY) return;
-        mRetryCount++;
+        if (!sRunning || mHandler == null) return;
+        long delayMs = (mRetryCount < MAX_RETRY) ? 1500L : 30000L;
+        if (mRetryCount < MAX_RETRY) {
+            mRetryCount++;
+        }
         mHandler.removeCallbacks(mRetryWatch);
-        mHandler.postDelayed(mRetryWatch, 1500L);
+        mHandler.postDelayed(mRetryWatch, delayMs);
     }
 
     private void startWatching() {
@@ -124,6 +127,12 @@ public class PanelTriggerService extends Service {
         try {
             mObserver.startWatching();
             mRetryCount = 0;
+            mHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    checkPendingTrigger();
+                }
+            });
         } catch (Throwable ignored) {
             mObserver = null;
             scheduleRetry();

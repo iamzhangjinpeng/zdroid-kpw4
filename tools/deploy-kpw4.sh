@@ -91,9 +91,9 @@ case "$MODE" in
             [ -f "$TARGET/documents/$_e" ] && [ -f "$REPO/entries/$_e" ] \
                 && cp -f "$REPO/entries/$_e" "$TARGET/documents/$_e" 2>/dev/null || true
         done
+        cp -f "$REPO/tools/diag-kpw4.sh" "$_dst/tools/diag-kpw4.sh"
         find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
-        cp -f "$REPO/tools/diag-kpw4.sh" "$_dst/tools/diag-kpw4.sh"
         echo "[deploy] updated $_dst (previous version backed up to $_bak)" ;;
     --ssh)
         [ -n "$TARGET" ] || usage

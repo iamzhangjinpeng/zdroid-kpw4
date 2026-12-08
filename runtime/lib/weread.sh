@@ -41,7 +41,7 @@ weread_umount_ns_tmpfs() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     for _spec in $WEREAD_TMPFS_SPECS; do
         _rel=${_spec%%:*}
-        nsenter -m -t "$_cp" /system/bin/umount -l "/data/data/$_pkg/$_rel" 2>/dev/null || true
+        nsenter -t "$_cp" -m -r -w -- /system/bin/umount -l "/data/data/$_pkg/$_rel" 2>/dev/null || true
     done
 }
 
@@ -369,7 +369,7 @@ weread_after_boot() {
                     chown "$_u:$_g" "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
                     chmod 0700 "$SYS$_wx_dir/files" "$SYS$_wx_dir/files/xlog" 2>/dev/null || true
                     if command -v nsenter >/dev/null 2>&1; then
-                        zd_timeout 10 nsenter -m -t "$_p0" /system/bin/mount -t tmpfs -o "size=8m,mode=0700,uid=$_u,gid=$_g" tmpfs "$_wx_dir/files/xlog" 2>/dev/null \
+                        zd_timeout 10 nsenter -t "$_p0" -m -r -w -- /system/bin/mount -t tmpfs -o "size=8m,mode=0700,uid=$_u,gid=$_g" tmpfs "$_wx_dir/files/xlog" 2>/dev/null \
                             && t "weread: mounted runtime xlog tmpfs" || true
                     else
                         t "weread: nsenter unavailable; xlog tmpfs will activate on next container boot"
