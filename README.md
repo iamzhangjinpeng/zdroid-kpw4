@@ -20,8 +20,8 @@
 ### 准备工作：准备 3 样东西 + 2 GB 空间
 确保 Kindle 剩余空间 **>= 2.0 GB**，并在电脑上准备好以下 3 样文件：
 
-1. **打开本仓库的 [Releases (`v1.0.0`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.0.0) 页面，在同一个页面里下载两个文件**：
-   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.0.0` 文件夹）；
+1. **打开本仓库的 [Releases (`v1.1.0`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.1.0) 页面，在同一个页面里下载两个文件**：
+   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.1.0` 文件夹）；
    - **`zdroid-kpw4-assets-offline.tar.gz`**（约 127 MB）：KPW4 纯开源离线底座包。
 2. **微信读书墨水屏版 `2.1.2` APK**：请自行从官方渠道下载（闭源商业软件，本仓库不提供下载）。
 
@@ -30,12 +30,12 @@
 ### 第 1 步：合并底座包并拷贝到 Kindle（支持纯鼠标拖拽，无需命令行）
 
 #### 方法 A：纯鼠标操作（不懂命令行直接照做）
-1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.0.0` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
-2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.0.0` 文件夹里，确认 `zdroid-kpw4-1.0.0/assets/rootfs/kpw4-rootfs.tar.gz` 存在。
+1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.1.0` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
+2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.1.0` 文件夹里，确认 `zdroid-kpw4-1.1.0/assets/rootfs/kpw4-rootfs.tar.gz` 存在。
 3. 把 Kindle 用数据线连上电脑，打开 Kindle 盘符，按下面 4 步复制文件：
    - 在 Kindle 根目录新建两个文件夹：`zdroid-kpw4-src` 和 `zdroid-apks`；
-   - 把 `zdroid-kpw4-1.0.0` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
-   - 把 `zdroid-kpw4-1.0.0/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
+   - 把 `zdroid-kpw4-1.1.0` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
+   - 把 `zdroid-kpw4-1.1.0/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
    - 把你准备好的 **微信读书 `2.1.2` APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
 4. 在电脑上**安全弹出 Kindle**，拔掉数据线。
 

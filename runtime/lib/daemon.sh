@@ -24,7 +24,7 @@ status_write() {
         echo "wifi=${_wifi:-0}"
         echo "invert=${KFB_INVERT:-0}"
         echo "directboot=0"
-        echo "minibuild=kpw4-1.0"
+        echo "minibuild=kpw4-1.1"
         echo "memfree_mb=${_mem:-0}"
         echo "memavail_mb=${_mem:-0}"
         echo "diskfree_mb=${_disk:-0}"
