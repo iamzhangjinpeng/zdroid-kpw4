@@ -104,6 +104,7 @@ fi
     dump_file "11. Host fsck.log" "$ZD/logs/fsck.log" 40
     dump_file "12. Host last-run.log" "$ZD/logs/last-run.log" 60
     dump_file "13. Stop log" "/tmp/zdroid-kpw4-stop.log" 60
+    dump_file "13b. Saved stop log" "$ZD/logs/stop.log" 60
     dump_file "14. EPD bridge log" "$W/epd.log" 80
     dump_file "15. Input log" "$W/input.log" 60
     dump_file "16. Input stderr" "$W/input.err" 40

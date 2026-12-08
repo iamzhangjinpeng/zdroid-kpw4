@@ -170,6 +170,7 @@ fi
 if [ -z "$STALE" ] && [ -z "$RS" ]; then
     framework_start
     userstore_check stop
+    [ -d "$ZD/logs" ] && [ -f /tmp/zdroid-kpw4-stop.log ] && tail -n 80 /tmp/zdroid-kpw4-stop.log > "$ZD/logs/stop.log" 2>/dev/null || true
 fi
 
 exit 0

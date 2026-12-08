@@ -191,12 +191,14 @@ framework_start() {
         killall -CONT KPPMainApp 2>/dev/null || true
     fi
 
+    _sp_pid=
     if [ "$_mode" = stop ] || [ "$_mode" = stopfail ]; then
         vdkaf_stop
         zd_splash "正在恢复 Kindle 书架，约需 1–2 分钟…" 34
         # X/framework 重启约 3 秒后会把屏幕刷白，定时补画等待提示避免看起来像白屏卡死
-        ( sleep 3;  [ -d "$FWD" ] && zd_splash "正在恢复 Kindle 书架，约需 1–2 分钟…" 34
-          sleep 12; [ -d "$FWD" ] && zd_splash "正在恢复 Kindle 书架，请稍候…" 34 ) </dev/null >/dev/null 2>&1 &
+        ( sleep 3;  [ -d "$FWD" ] && [ ! -f "$FWD/splash.stop" ] && zd_splash "正在恢复 Kindle 书架，约需 1–2 分钟…" 34
+          sleep 12; [ -d "$FWD" ] && [ ! -f "$FWD/splash.stop" ] && zd_splash "正在恢复 Kindle 书架，请稍候…" 34 ) </dev/null >/dev/null 2>&1 &
+        _sp_pid=$!
         # 框架先起，再起其余依赖服务（整体放后台避免 pre-start 卡住等待循环）
         (
             grep -qx framework "$FWD/stopped" 2>/dev/null && start framework >/dev/null 2>&1 || true
@@ -213,6 +215,9 @@ framework_start() {
             fi
             sleep 1; _i=$((_i + 1))
         done
+        # 框架就绪后立刻终止补画子进程，防止延迟的 fbink -c 把刚画出的书架抹白
+        touch "$FWD/splash.stop" 2>/dev/null || true
+        [ -n "$_sp_pid" ] && kill "$_sp_pid" 2>/dev/null || true
         if grep -qx kppmainapp "$FWD/stopped" 2>/dev/null && ! initctl status kppmainapp 2>/dev/null | grep -q 'start/'; then
             start kppmainapp >/dev/null 2>&1 || true
         fi
@@ -242,12 +247,29 @@ framework_start() {
             sleep 2; _ki=$((_ki + 1))
         done
         t "fw: KPPMainApp ready after $((_ki * 2))s"
-        lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
+        # 框架重启后重新放开 pillow，避免顶栏外主区域停在空白页
+        lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
+        sleep 1
+        # 切回 KPP 书架并核验 activeApp，最多重试 3 次（防止刚 probe 通时首条指令被丢弃）
+        _kt=0
+        while [ "$_kt" -lt 3 ]; do
+            lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
+            sleep 2
+            _act=$(lipc-get-prop -s com.lab126.appmgrd activeApp 2>/dev/null || true)
+            case "$_act" in *KPPMainApp*) t "fw: activeApp=$_act"; break ;; esac
+            _kt=$((_kt + 1))
+            t "fw: KPP_HOME retry $_kt (activeApp=${_act:-empty})"
+            if [ "$_kt" -eq 2 ] && ! initctl status kppmainapp 2>/dev/null | grep -q 'start/'; then
+                start kppmainapp >/dev/null 2>&1 || true
+                sleep 2
+            fi
+        done
     else
         while [ "$_ki" -lt "$_kmax" ]; do
             [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && break
             sleep 2; _ki=$((_ki + 1))
         done
+        lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
         lipc-set-prop com.lab126.appmgrd start "app://com.lab126.booklet.home" 2>/dev/null || true
     fi
 

@@ -38,7 +38,7 @@ public class PanelActivity extends Activity {
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private float mDensity = 2.0f;
 
-    private PanelCardLayout mCard;
+    private LinearLayout mCard;
     private TextView mHeaderInfo;
     private TextView mLightLabel;
     private EinkSliderView mLightBar;
@@ -67,7 +67,6 @@ public class PanelActivity extends Activity {
     private boolean mFastMode = false;
     private long mLastLightEditMs = 0L;
     private Runnable mPendingLightCmd;
-    private Runnable mPendingCleanRepaint;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -105,9 +104,9 @@ public class PanelActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (mPendingCleanRepaint != null) {
-            mHandler.removeCallbacks(mPendingCleanRepaint);
-            mPendingCleanRepaint = null;
+        if (mPendingLightCmd != null) {
+            mHandler.removeCallbacks(mPendingLightCmd);
+            mPendingLightCmd = null;
         }
         super.onDestroy();
     }
@@ -122,7 +121,7 @@ public class PanelActivity extends Activity {
             }
         });
 
-        mCard = new PanelCardLayout(this);
+        mCard = new LinearLayout(this);
         mCard.setOrientation(LinearLayout.VERTICAL);
         mCard.setPadding(dp(16), dp(14), dp(16), dp(12));
         mCard.setClickable(true);
@@ -272,7 +271,6 @@ public class PanelActivity extends Activity {
                 updateTilesUi();
                 HostBridge.sendCmd(mFastMode ? "mode_fast" : "mode_clear");
                 showFeedback(mFastMode ? "已切换：极速模式" : "已切换：清晰模式");
-                scheduleCleanRepaint(120L);
             }
         });
 
@@ -297,7 +295,6 @@ public class PanelActivity extends Activity {
                 mInvert = !mInvert;
                 updateTilesUi();
                 HostBridge.sendCmd("invert");
-                scheduleCleanRepaint(120L);
             }
         });
 
@@ -311,7 +308,6 @@ public class PanelActivity extends Activity {
                 updateTilesUi();
                 HostBridge.sendCmd(mWifi ? "wifi 1" : "wifi 0");
                 showFeedback(mWifi ? "已请求开启 Wi-Fi" : "已请求关闭 Wi-Fi");
-                scheduleCleanRepaint(120L);
                 refreshStatus(1100L);
             }
         });
@@ -356,19 +352,16 @@ public class PanelActivity extends Activity {
                                 if (ok) {
                                     mBtnClean.setText("已释 " + freedMb + "MB");
                                     showFeedback("缓存清理完成 · 已释放 " + freedMb + " MB");
-                                    scheduleCleanRepaint(80L);
                                     refreshStatus(350L);
                                     mHandler.postDelayed(new Runnable() {
                                         @Override
                                         public void run() {
                                             mBtnClean.setText("清缓存");
-                                            scheduleCleanRepaint(60L);
                                         }
                                     }, 2800L);
                                 } else {
                                     mBtnClean.setText("清缓存");
                                     showFeedback("缓存清理超时，请重试");
-                                    scheduleCleanRepaint(80L);
                                 }
                             }
                         });
@@ -384,7 +377,6 @@ public class PanelActivity extends Activity {
                 mBtnKindle.setEnabled(false);
                 mBtnKindle.setText("正在返回…");
                 showFeedback("正在安全返回 Kindle 书架…");
-                scheduleCleanRepaint(50L);
                 HostBridge.sendCmd("exit");
                 mHandler.postDelayed(new Runnable() {
                     @Override
@@ -442,25 +434,9 @@ public class PanelActivity extends Activity {
         };
         if (immediate) {
             mPendingLightCmd.run();
-            // Trigger flash-free card-wide REAGL repaint (wfm=6) so slider & number have zero DU ghosting
-            scheduleCleanRepaint(140L);
         } else {
             mHandler.postDelayed(mPendingLightCmd, 120L);
         }
-    }
-
-    private void scheduleCleanRepaint(long delayMs) {
-        if (mCard == null) return;
-        if (mPendingCleanRepaint != null) {
-            mHandler.removeCallbacks(mPendingCleanRepaint);
-        }
-        mPendingCleanRepaint = new Runnable() {
-            @Override
-            public void run() {
-                mCard.requestCleanRepaint();
-            }
-        };
-        mHandler.postDelayed(mPendingCleanRepaint, delayMs);
     }
 
     private void refreshStatus(long delayMs) {
@@ -623,38 +599,6 @@ public class PanelActivity extends Activity {
 
     private int dp(float v) {
         return Math.max(1, Math.round(v * mDensity));
-    }
-
-    /**
-     * Card container that can nudge veradroid-epd's Y8 diff bounding box to span the full panel
-     * (via invisible 1px polarity ticks inside the black border), triggering flash-free wfm=6 REAGL cleanup.
-     */
-    private static final class PanelCardLayout extends LinearLayout {
-        private final Paint mTickPaint = new Paint();
-        private boolean mPolarity = false;
-
-        PanelCardLayout(Context ctx) {
-            super(ctx);
-            setWillNotDraw(false);
-        }
-
-        void requestCleanRepaint() {
-            mPolarity = !mPolarity;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = getWidth();
-            int h = getHeight();
-            if (w > 60 && h > 20) {
-                // Placed right inside the top/bottom straight black borders: 100% invisible, full-card diff box
-                mTickPaint.setColor(mPolarity ? 0xFF0A0A0A : 0xFF1C1C1C);
-                canvas.drawRect(24, 0, 26, 2, mTickPaint);
-                canvas.drawRect(w - 26, h - 2, w - 24, h, mTickPaint);
-            }
-        }
     }
 
     /**
