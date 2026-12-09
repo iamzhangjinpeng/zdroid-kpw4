@@ -420,6 +420,7 @@ weread_after_boot() {
             epd_send FULL || true
             kpw4_cpu_restore
             kpw4_cpu_tune_on
+            : > "$W/ui.ready" 2>/dev/null || true
             t "after_boot: ready (home)"
             return 0
         fi
@@ -431,6 +432,7 @@ weread_after_boot() {
         epd_send FULL || true
         sleep 2
         weread_protect
+        : > "$W/ui.ready" 2>/dev/null || true
         t "after_boot: ready"
 
         # 在 after_boot 自身进程内给微信读书冷启动留足 45 秒全速 996MHz（覆盖首屏书架同步与首个整点 TIME_TICK，受 afterboot.pid 追踪）
@@ -456,5 +458,6 @@ weread_after_boot() {
         kpw4_cpu_restore
         kpw4_cpu_tune_on
     fi
+    : > "$W/ui.ready" 2>/dev/null || true
     t "after_boot: ready"
 }

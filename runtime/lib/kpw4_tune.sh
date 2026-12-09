@@ -204,8 +204,9 @@ kpw4_mem_restore() {
 # --- 3. 4.1.15 双层 loop 页缓存去重 ---
 # 诊断证据（diag ANR）：翻页 Input dispatching timed out 5.6s，同期 WeRead/system_server 数千次
 # major fault + falcon_blkd/kswapd 飙高。阅读中仍 --drop 会打掉 odex/apk 页缓存，下一翻页从 eMMC
-# 主缺页读回，单核被 I/O 堵住数秒。策略：开机前 60s 用短间隔清冗余；之后拉长间隔，且触摸后
-# CACHE_DEDUP_IDLE_S 秒内完全跳过 drop（合并 perf 分支的 boot/read 双间隔思路）。
+# 主缺页读回，单核被 I/O 堵住数秒。
+# 策略：after_boot ready（$W/ui.ready）之前绝不 drop（进书期猛清会卡启动）；ready 后前 60s 可用
+# 较短间隔清冗余，再拉长到阅读间隔；触摸后 CACHE_DEDUP_IDLE_S 秒内跳过 drop。
 kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
@@ -221,15 +222,23 @@ kpw4_dedup_start() {
     _read_s=${CACHE_DEDUP_S:-15}
     _idle_s=${CACHE_DEDUP_IDLE_S:-25}
     (
-        _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+        _t_ready=
         while [ -f "$W/pid" ]; do
             if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
                 sleep 30
                 continue
             fi
+            # 微信读书/桌面未 ready 前不 drop，避免启动窗 3s 清缓存打冷 odex（diag: 进书干等 + TIME_TICK ANR）
+            if [ ! -f "$W/ui.ready" ]; then
+                sleep 5
+                continue
+            fi
             _up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+            if [ -z "$_t_ready" ]; then
+                _t_ready=$_up
+            fi
             _iv=$_read_s
-            [ $((_up - _t0)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
+            [ $((_up - _t_ready)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
 
             # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存。
             # 优先 touch_ts/lasttouch（随触摸更新）；lastinput 可能仅随 poke 节流刷新。
@@ -276,7 +285,7 @@ kpw4_dedup_start() {
         done
     ) </dev/null >/dev/null 2>&1 &
     echo $! > "$W/dedup.pid"
-    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot ${_boot_s}s / read ${_read_s}s, idle-skip ${_idle_s}s)"
+    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot ${_boot_s}s / read ${_read_s}s, idle-skip ${_idle_s}s, wait-ui.ready)"
 }
 
 kpw4_dedup_stop() {

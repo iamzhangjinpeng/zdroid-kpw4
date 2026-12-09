@@ -24,7 +24,9 @@ if [ "$1" = poke ]; then
         _up=0
         read -r _up _ < /proc/uptime 2>/dev/null || _up=0
         _prev=0
-        read -r _prev < "$W/touchtrace.last" 2>/dev/null || _prev=0
+        if [ -f "$W/touchtrace.last" ]; then
+            read -r _prev < "$W/touchtrace.last" 2>/dev/null || _prev=0
+        fi
         case "$_prev" in ''|*[!0-9]*) _prev=0 ;; esac
         _dt=0
         [ "$_prev" -gt 0 ] 2>/dev/null && _dt=$((_now - _prev))
