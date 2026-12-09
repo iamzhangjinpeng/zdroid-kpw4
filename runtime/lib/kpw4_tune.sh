@@ -201,7 +201,11 @@ kpw4_mem_restore() {
     fi
 }
 
-# --- 3. 4.1.15 双层 loop 页缓存去重（同时丢弃镜像文件与 loop0 底层块设备冗余缓存，每 3s 一次）---
+# --- 3. 4.1.15 双层 loop 页缓存去重 ---
+# 诊断证据（diag ANR）：翻页 Input dispatching timed out 5.6s，同期 WeRead/system_server 数千次
+# major fault + falcon_blkd/kswapd 飙高。阅读中仍 --drop 会打掉 odex/apk 页缓存，下一翻页从 eMMC
+# 主缺页读回，单核被 I/O 堵住数秒。策略：开机前 60s 用短间隔清冗余；之后拉长间隔，且触摸后
+# CACHE_DEDUP_IDLE_S 秒内完全跳过 drop。
 kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
@@ -213,18 +217,38 @@ kpw4_dedup_start() {
         _bk=$(cat "/sys/block/loop$_n/loop/backing_file" 2>/dev/null)
         case "$_bk" in /dev/*) [ -b "$_bk" ] || _bk= ;; *) _bk= ;; esac ;;
     esac
+    _boot_s=${CACHE_DEDUP_BOOT_S:-3}
+    _read_s=${CACHE_DEDUP_S:-15}
+    _idle_s=${CACHE_DEDUP_IDLE_S:-8}
     (
+        _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
         while [ -f "$W/pid" ]; do
             if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
                 sleep 30
                 continue
             fi
-            "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
-            sleep "${CACHE_DEDUP_S:-3}"
+            _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+            _iv=$_read_s
+            [ $((_now - _t0)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
+
+            # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存
+            _skip=0
+            if [ "$_idle_s" -gt 0 ] 2>/dev/null; then
+                for _tsf in "$X/touch_ts" "$X/lasttouch" "$W/lastinput"; do
+                    [ -e "$_tsf" ] || continue
+                    _age=$((_now - $(stat -c %Y "$_tsf" 2>/dev/null || echo 0)))
+                    if [ "$_age" -ge 0 ] 2>/dev/null && [ "$_age" -lt "$_idle_s" ] 2>/dev/null; then
+                        _skip=1
+                        break
+                    fi
+                done
+            fi
+            [ "$_skip" = 0 ] && "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
+            sleep "$_iv"
         done
     ) </dev/null >/dev/null 2>&1 &
     echo $! > "$W/dedup.pid"
-    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, every ${CACHE_DEDUP_S:-3}s)"
+    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot ${_boot_s}s / read ${_read_s}s, idle-skip ${_idle_s}s)"
 }
 
 kpw4_dedup_stop() {

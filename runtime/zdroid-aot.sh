@@ -186,13 +186,19 @@ if [ "$_aot_rc" -eq 0 ] && [ "$_aot_bad" -eq 0 ] && [ "$_after" = "$TARGET_FILTE
     _t1=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     _dt=$((_t1 - _t0))
     _after_pb=$(profile_bytes); _after_pb=${_after_pb:-0}
+    # cmd package compile 常会清空 primary.prof；若把 0 写入 .zd-aot.pb，下次开机会被 warmup
+    # 误判为「0 -> N」有新热点，反复跑 --check-prof（日志可见 prof=7154B -> 0B）。
+    _save_pb=$_after_pb
+    if [ "${_save_pb:-0}" -lt 4096 ] 2>/dev/null && [ "${_pb:-0}" -ge 4096 ] 2>/dev/null; then
+        _save_pb=$_pb
+    fi
     date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
-    echo "$_after_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
+    echo "$_save_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
     : > "$W/aot.done" 2>/dev/null || true
     if [ "$FORCE_FLAG" != "-f" ] && [ "$_dt" -le 15 ]; then
-        t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B)"
+        t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B, saved=${_save_pb}B)"
     else
-        t "aot($MODE): finished in ${_dt}s (after=$_after, prof=${_pb}B -> ${_after_pb}B)"
+        t "aot($MODE): finished in ${_dt}s (after=$_after, prof=${_pb}B -> ${_after_pb}B, saved=${_save_pb}B)"
     fi
 else
     rm -f "$X/aot.allow"
