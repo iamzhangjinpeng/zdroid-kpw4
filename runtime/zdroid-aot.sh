@@ -121,18 +121,10 @@ case "$MODE" in
         if [ "$_pb" -lt 4096 ] 2>/dev/null; then
             exit 0
         fi
-        _min_grow=${AOT_PROFILE_MIN_GROW:-512}
-        if [ "$_cur_f" = speed-profile ]; then
-            if [ "$_pb" -le "$_last_pb" ] 2>/dev/null \
-               || [ $((_pb - _last_pb)) -lt "$_min_grow" ] 2>/dev/null; then
-                # 无增长或仅 JIT 重建抖动：刷新基线，避免充电空闲反复空跑
-                if [ "$_pb" -ne "$_last_pb" ] 2>/dev/null; then
-                    echo "$_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
-                fi
-                : > "$W/aot.done" 2>/dev/null || true
-                t "aot(auto): profile not grown enough (${_last_pb}B -> ${_pb}B), skipping"
-                exit 0
-            fi
+        if [ "$_cur_f" = speed-profile ] && [ "$_pb" -eq "$_last_pb" ] 2>/dev/null; then
+            : > "$W/aot.done" 2>/dev/null || true
+            t "aot(auto): profile unchanged (${_pb}B), skipping"
+            exit 0
         fi ;;
     compile|smart|speed)
         [ -f "$W/booted" ] || { echo "ZDroid container is not booted."; exit 1; }
@@ -204,11 +196,7 @@ if [ "$_aot_rc" -eq 0 ] && [ "$_aot_bad" -eq 0 ] && [ "$_after" = "$TARGET_FILTE
     echo "$_save_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
     : > "$W/aot.done" 2>/dev/null || true
     if [ "$FORCE_FLAG" != "-f" ] && [ "$_dt" -le 15 ]; then
-        # profman 已确认无实质新增：结束磨合，避免 primary.prof 重建后的字节抖动反复弹窗
-        _wm=${AOT_WARMUP_RUNS:-5}
-        case "$_wm" in ''|*[!0-9]*) _wm=5 ;; esac
-        echo "$_wm" > "$SYS/data/.zd-aot.warmup" 2>/dev/null || true
-        t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B, saved=${_save_pb}B, warmup=done)"
+        t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B, saved=${_save_pb}B)"
     else
         t "aot($MODE): finished in ${_dt}s (after=$_after, prof=${_pb}B -> ${_after_pb}B, saved=${_save_pb}B)"
     fi

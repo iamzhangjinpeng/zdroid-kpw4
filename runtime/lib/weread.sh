@@ -333,16 +333,7 @@ weread_after_boot() {
                     t "weread: seeded .zd-aot.pb=${_cur_pb}B (skip false warmup from empty baseline)"
                     _last_pb=$_cur_pb
                 fi
-                # cmd package compile 会清空 primary.prof，下次 JIT 重建后字节数几乎必变。
-                # 只用「明显增长」当快筛；缩小/抖动只刷新基线，避免磨合期每次开机都弹热点编译。
-                _min_grow=${AOT_PROFILE_MIN_GROW:-512}
-                _grew=0
-                if [ "$_cur_pb" -ge 4096 ] 2>/dev/null && [ "$_cur_pb" -gt "$_last_pb" ] 2>/dev/null; then
-                    if [ $((_cur_pb - _last_pb)) -ge "$_min_grow" ] 2>/dev/null; then
-                        _grew=1
-                    fi
-                fi
-                if [ "$_grew" = 1 ]; then
+                if [ "$_cur_pb" -ge 4096 ] 2>/dev/null && [ "$_cur_pb" -ne "$_last_pb" ] 2>/dev/null; then
                     if [ "$_warmup_max" -gt 0 ] 2>/dev/null && [ "$_warmup_n" -lt "$_warmup_max" ] 2>/dev/null; then
                         _wn=$((_warmup_n + 1))
                         t "weread: warmup AOT check ${_wn}/${_warmup_max} (prof=${_last_pb}B -> ${_cur_pb}B), running --check-prof true"
@@ -356,13 +347,7 @@ weread_after_boot() {
                         t "weread: ${_int_d}d AOT check due (age=$(( (_now_ts - _last_ts) / 86400 ))d, prof=${_last_pb}B -> ${_cur_pb}B), running --check-prof true"
                         zd_splash "正在例行检查阅读热点（无新增将快速跳过）…" 32
                         ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart || true
-                    else
-                        echo "$_cur_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
-                        t "weread: profile grew ${_last_pb}B -> ${_cur_pb}B (warmup done, <${_int_d}d), baseline refreshed"
                     fi
-                elif [ "$_cur_pb" -ge 4096 ] 2>/dev/null && [ "$_cur_pb" -ne "$_last_pb" ] 2>/dev/null; then
-                    echo "$_cur_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
-                    t "weread: refreshed profile baseline ${_last_pb}B -> ${_cur_pb}B (no significant growth)"
                 fi ;;
             interpret-only)
                 # 若已经积累 >= 4KB 热点档案，趁微信读书尚未启动（内存最充裕）一步离线升级到 speed-profile（自带硬链接原子回滚）
