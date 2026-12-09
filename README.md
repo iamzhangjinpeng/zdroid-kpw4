@@ -20,8 +20,8 @@
 ### 准备工作：准备 3 样东西 + 2 GB 空间
 确保 Kindle 剩余空间 **>= 2.0 GB**，并在电脑上准备好以下 3 样文件：
 
-1. **打开本仓库的 [Releases (`v1.1.2`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.1.2) 页面，在同一个页面里下载两个文件**：
-   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.1.2` 文件夹）；
+1. **打开本仓库的 [Releases (`v1.1.3`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.1.3) 页面，在同一个页面里下载两个文件**：
+   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.1.3` 文件夹）；
    - **`zdroid-kpw4-assets-offline.tar.gz`**（约 127 MB）：KPW4 纯开源离线底座包。
 2. **微信读书墨水屏版 `2.1.2` APK**：请自行从官方渠道下载（闭源商业软件，本仓库不提供下载）。
 
@@ -30,12 +30,12 @@
 ### 第 1 步：合并底座包并拷贝到 Kindle（支持纯鼠标拖拽，无需命令行）
 
 #### 方法 A：纯鼠标操作（不懂命令行直接照做）
-1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.1.2` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
-2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.1.2` 文件夹里，确认 `zdroid-kpw4-1.1.2/assets/rootfs/kpw4-rootfs.tar.gz` 存在。
+1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.1.3` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
+2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.1.3` 文件夹里，确认 `zdroid-kpw4-1.1.3/assets/rootfs/kpw4-rootfs.tar.gz` 存在。
 3. 把 Kindle 用数据线连上电脑，打开 Kindle 盘符，按下面 4 步复制文件：
    - 在 Kindle 根目录新建两个文件夹：`zdroid-kpw4-src` 和 `zdroid-apks`；
-   - 把 `zdroid-kpw4-1.1.2` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
-   - 把 `zdroid-kpw4-1.1.2/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
+   - 把 `zdroid-kpw4-1.1.3` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
+   - 把 `zdroid-kpw4-1.1.3/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
    - 把你准备好的 **微信读书 `2.1.2` APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
 4. **拷贝完成后，拔线前请对照下面核对 Kindle U 盘目录结构**（最常见报错 `Missing .../assets/bin` 都是因为忘了解压 `.tar.gz` 或多套/少套了一层 `assets` 文件夹）：
    ```text
@@ -198,8 +198,8 @@ sync
 
 ![KPW4 4.1.15 运行时架构与实机优化对比](docs/images/architecture-perf.png)
 
-- **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），每 `3s` 清理镜像与底层块设备冗余页缓存，eMMC `128 KB` / loop `64 KB` 预读；实机 `kworker/u2` 从 **29% → 0.6%**，`kswapd0` 从 **3.3% → 0%**，主缺页频率降 **80 倍以上**。
-- **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=15`、`BOOST_MS=420`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
+- **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），开机前 60s 每 `3s`、阅读态每 `15s` 清理冗余页缓存，且最近触摸 `45s` 内跳过 `--drop`（避免打掉 `base.odex` 引发翻页数秒卡顿）；eMMC `128 KB` / loop `64 KB` 预读。本地若曾把 `CACHE_DEDUP_S` 改成 `10`，热更覆盖 `zdroid.conf` 后以仓库默认（15s + idle-skip）为准，仍可用 `user.conf` 覆盖。
+- **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=30`、`BOOST_MS=550`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
 - **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（约 **40 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；支持书架长按卸载第三方 App、纯 Java `ApkPkgReader` 精准解析待装 APK 包名；分段黑白调光条（步长 `1`）+ 零灰幕防残影设计；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
 - **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的任意参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。
 - **编译桌面、热更新与上游跟踪**：

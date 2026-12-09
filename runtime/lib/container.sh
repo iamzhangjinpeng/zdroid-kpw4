@@ -33,9 +33,9 @@ display_prepare() {
     else
         touch "$X/hwc.off"
     fi
-    case "${KFB_HZ:-15}" in
-        60|30|20|15|12) echo "${KFB_HZ:-15}" > "$X/hz" ;;
-        *) echo 15 > "$X/hz" ;;
+    case "${KFB_HZ:-30}" in
+        60|30|20|15|12) echo "${KFB_HZ:-30}" > "$X/hz" ;;
+        *) echo 30 > "$X/hz" ;;
     esac
     _dim=${KFB_DIM:-20}
     echo $((_dim * 255 / 100)) > "$X/hwc.dim"

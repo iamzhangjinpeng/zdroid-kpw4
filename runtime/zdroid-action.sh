@@ -8,10 +8,51 @@ X=$W/kfb
 SYS=/mnt/base-us/system/zdroid-kpw4
 AL=/dev/shm/zdroid-kpw4-actions.log
 
-# poke 每次触摸都会回调，走快速路径避免重复读取 U 盘/系统盘配置
+# poke：veradroid-input 在触摸抬手时回调。快速刷新 lastinput；D-Bus 重置屏保节流到 90s 一次并延迟 2s 后台执行，避开单核翻页渲染窗口
 if [ "$1" = poke ]; then
-    touch "$W/lastinput" 2>/dev/null || true
-    lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true
+    _now=$(date +%s 2>/dev/null || echo 0)
+    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    if [ "$_now" -gt 0 ] 2>/dev/null; then
+        printf '%s\n' "$_now" > "$W/lastinput" 2>/dev/null || true
+    else
+        # 时钟不可用时仍更新 mtime，供 CACHE_DEDUP_IDLE_S 跳过 drop；不打 lipc，避免节流失效
+        : >> "$W/lastinput" 2>/dev/null || touch "$W/lastinput" 2>/dev/null || true
+        exit 0
+    fi
+    # 轻量触摸时间线（仅 tmpfs；由 start 写入 touchtrace.on）。dt_s<=1 标 suspect_double，便于坐实「没反应又点一下」。
+    if [ -f "$W/touchtrace.on" ]; then
+        _up=0
+        read -r _up _ < /proc/uptime 2>/dev/null || _up=0
+        _prev=0
+        if [ -f "$W/touchtrace.last" ]; then
+            read -r _prev < "$W/touchtrace.last" 2>/dev/null || _prev=0
+        fi
+        case "$_prev" in ''|*[!0-9]*) _prev=0 ;; esac
+        _dt=0
+        [ "$_prev" -gt 0 ] 2>/dev/null && _dt=$((_now - _prev))
+        [ "$_dt" -ge 0 ] 2>/dev/null || _dt=0
+        printf '%s\n' "$_now" > "$W/touchtrace.last" 2>/dev/null || true
+        _tag=
+        if [ "$_prev" -gt 0 ] 2>/dev/null && [ "$_dt" -le 1 ] 2>/dev/null; then
+            _tag=" suspect_double"
+        elif [ "$_prev" -gt 0 ] 2>/dev/null && [ "$_dt" -eq 2 ] 2>/dev/null; then
+            _tag=" suspect_near"
+        fi
+        printf 'epoch=%s up=%s dt_s=%s poke%s\n' "$_now" "$_up" "$_dt" "$_tag" >> "$W/touchtrace.log" 2>/dev/null || true
+    fi
+    _lp=0
+    [ -r "$W/lastpoke" ] && read -r _lp < "$W/lastpoke" 2>/dev/null || _lp=0
+    case "$_lp" in ''|*[!0-9]*) _lp=0 ;; esac
+    if [ "$_now" -lt "$_lp" ] || [ $((_now - _lp)) -ge 90 ]; then
+        printf '%s\n' "$_now" > "$W/lastpoke" 2>/dev/null || true
+        (
+            sleep 2
+            [ -f "$W/pid" ] && [ ! -f "$W/saver_frozen" ] && [ ! -f "$X/ctl/sleep" ] || exit 0
+            _sc=; [ -r "$W/sleep.cur" ] && read -r _sc < "$W/sleep.cur" 2>/dev/null || true
+            [ "$_sc" = saver ] && exit 0
+            lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true
+        ) </dev/null >/dev/null 2>&1 &
+    fi
     exit 0
 fi
 
@@ -142,7 +183,4 @@ case "$1" in
     tr)     POS=tr; run_action "${G_TR:-clear}" ;;
     bl)     POS=bl; run_action "${G_BL:-kindle}" ;;
     br)     POS=br; run_action "${G_BR:-stop}" ;;
-    poke)
-        touch "$W/lastinput" 2>/dev/null || true
-        lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true ;;
 esac

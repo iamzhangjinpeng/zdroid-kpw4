@@ -110,7 +110,18 @@ start_helpers() {
 
     kpw4_dedup_start
 
-    # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（显式指定 --touch-ts 对齐 veradroid-input）
+    # 轻量触摸时间线：默认关；落 /dev/shm，仅调试时 user.conf 设 TOUCHTRACE=1
+    rm -f "$W/touchtrace.on" "$W/ui.ready" 2>/dev/null || true
+    : > "$W/touchtrace.log" 2>/dev/null || true
+    : > "$W/touchtrace.last" 2>/dev/null || true
+    if [ "${TOUCHTRACE:-0}" != 0 ]; then
+        : > "$W/touchtrace.on" 2>/dev/null || true
+        t "touchtrace: enabled (tmpfs poke timeline)"
+    else
+        t "touchtrace: disabled"
+    fi
+
+    # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（仅 VDMEMD_COMPACT=1 时才传 --touch-ts）
     vdmemd_start
 
     # 关机钩子：二进制与全部脚本复制到 tmpfs 运行，绝不占住 /mnt/base-us

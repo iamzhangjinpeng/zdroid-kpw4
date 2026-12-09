@@ -201,7 +201,12 @@ kpw4_mem_restore() {
     fi
 }
 
-# --- 3. 4.1.15 双层 loop 页缓存去重（同时丢弃镜像文件与 loop0 底层块设备冗余缓存，每 3s 一次）---
+# --- 3. 4.1.15 双层 loop 页缓存去重 ---
+# 诊断证据（diag ANR）：翻页 Input dispatching timed out 5.6s，同期 WeRead/system_server 数千次
+# major fault + falcon_blkd/kswapd 飙高。阅读中仍 --drop 会打掉 odex/apk 页缓存，下一翻页从 eMMC
+# 主缺页读回，单核被 I/O 堵住数秒。
+# 策略：after_boot ready（$W/ui.ready）之前绝不 drop（进书期猛清会卡启动）；ready 后前 60s 可用
+# 较短间隔清冗余，再拉长到阅读间隔；触摸后 CACHE_DEDUP_IDLE_S 秒内跳过 drop。
 kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
@@ -213,18 +218,74 @@ kpw4_dedup_start() {
         _bk=$(cat "/sys/block/loop$_n/loop/backing_file" 2>/dev/null)
         case "$_bk" in /dev/*) [ -b "$_bk" ] || _bk= ;; *) _bk= ;; esac ;;
     esac
+    _boot_s=${CACHE_DEDUP_BOOT_S:-3}
+    _read_s=${CACHE_DEDUP_S:-15}
+    _idle_s=${CACHE_DEDUP_IDLE_S:-45}
     (
+        _t_ready=
         while [ -f "$W/pid" ]; do
             if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
                 sleep 30
                 continue
             fi
-            "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
-            sleep "${CACHE_DEDUP_S:-3}"
+            # 微信读书/桌面未 ready 前不 drop，避免启动窗 3s 清缓存打冷 odex（diag: 进书干等 + TIME_TICK ANR）
+            if [ ! -f "$W/ui.ready" ]; then
+                sleep 5
+                continue
+            fi
+            _up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+            if [ -z "$_t_ready" ]; then
+                _t_ready=$_up
+            fi
+            _iv=$_read_s
+            [ $((_up - _t_ready)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
+
+            # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存。
+            # 优先 touch_ts/lasttouch（随触摸更新）；lastinput 可能仅随 poke 节流刷新。
+            # 取所有来源中「最新一次触摸」的年龄，与 wall-clock 比较。
+            _skip=0
+            if [ "$_idle_s" -gt 0 ] 2>/dev/null; then
+                _now=$(date +%s 2>/dev/null || echo 0)
+                case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+                if [ "$_now" -gt 0 ] 2>/dev/null; then
+                    _best=
+                    for _tsf in "$X/touch_ts" "$X/lasttouch" "$W/lastinput"; do
+                        [ -e "$_tsf" ] || continue
+                        _ts=
+                        read -r _ts < "$_tsf" 2>/dev/null || _ts=
+                        case "$_ts" in ''|*[!0-9]*) _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0) ;; esac
+                        case "$_ts" in ''|*[!0-9]*) continue ;; esac
+                        # 内容若是 uptime 量级（远小于 epoch），改用 mtime
+                        if [ "$_ts" -lt 1000000000 ] 2>/dev/null; then
+                            _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0)
+                            case "$_ts" in ''|*[!0-9]*) continue ;; esac
+                        fi
+                        _age=$((_now - _ts))
+                        [ "$_age" -ge 0 ] 2>/dev/null || continue
+                        if [ -z "$_best" ] || [ "$_age" -lt "$_best" ] 2>/dev/null; then
+                            _best=$_age
+                        fi
+                    done
+                    if [ -n "$_best" ] && [ "$_best" -lt "$_idle_s" ] 2>/dev/null; then
+                        _skip=1
+                    fi
+                fi
+            fi
+            if [ "$_skip" = 0 ]; then
+                "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
+                # 与 poke 时间线对齐：仅在真正 drop 时记一行（频率低，可忽略开销）
+                if [ -f "$W/touchtrace.on" ]; then
+                    _de=$(date +%s 2>/dev/null || echo 0)
+                    _du=0
+                    read -r _du _ < /proc/uptime 2>/dev/null || _du=0
+                    printf 'epoch=%s up=%s drop\n' "$_de" "$_du" >> "$W/touchtrace.log" 2>/dev/null || true
+                fi
+            fi
+            sleep "$_iv"
         done
     ) </dev/null >/dev/null 2>&1 &
     echo $! > "$W/dedup.pid"
-    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, every ${CACHE_DEDUP_S:-3}s)"
+    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot ${_boot_s}s / read ${_read_s}s, idle-skip ${_idle_s}s, wait-ui.ready)"
 }
 
 kpw4_dedup_stop() {

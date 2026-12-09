@@ -326,6 +326,13 @@ weread_after_boot() {
                 _int_d=${AOT_BOOT_INTERVAL_D:-7}
                 _now_ts=$(date +%s 2>/dev/null || echo 0); _now_ts=${_now_ts:-0}
                 _last_ts=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last_ts=${_last_ts:-0}
+                # 旧版 bug 会把 .zd-aot.pb 写成 0；已是 speed-profile 时只种子化，绝不因此误触发 warmup
+                if [ "$_last_pb" -eq 0 ] 2>/dev/null && [ "$_cur_pb" -ge 4096 ] 2>/dev/null; then
+                    echo "$_cur_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
+                    [ "$_last_ts" -gt 0 ] 2>/dev/null || date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
+                    t "weread: seeded .zd-aot.pb=${_cur_pb}B (skip false warmup from empty baseline)"
+                    _last_pb=$_cur_pb
+                fi
                 if [ "$_cur_pb" -ge 4096 ] 2>/dev/null && [ "$_cur_pb" -ne "$_last_pb" ] 2>/dev/null; then
                     if [ "$_warmup_max" -gt 0 ] 2>/dev/null && [ "$_warmup_n" -lt "$_warmup_max" ] 2>/dev/null; then
                         _wn=$((_warmup_n + 1))
@@ -413,6 +420,7 @@ weread_after_boot() {
             epd_send FULL || true
             kpw4_cpu_restore
             kpw4_cpu_tune_on
+            : > "$W/ui.ready" 2>/dev/null || true
             t "after_boot: ready (home)"
             return 0
         fi
@@ -424,6 +432,7 @@ weread_after_boot() {
         epd_send FULL || true
         sleep 2
         weread_protect
+        : > "$W/ui.ready" 2>/dev/null || true
         t "after_boot: ready"
 
         # 在 after_boot 自身进程内给微信读书冷启动留足 45 秒全速 996MHz（覆盖首屏书架同步与首个整点 TIME_TICK，受 afterboot.pid 追踪）
@@ -449,5 +458,6 @@ weread_after_boot() {
         kpw4_cpu_restore
         kpw4_cpu_tune_on
     fi
+    : > "$W/ui.ready" 2>/dev/null || true
     t "after_boot: ready"
 }

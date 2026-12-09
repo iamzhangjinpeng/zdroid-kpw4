@@ -175,6 +175,7 @@ wifi_restore_iface
 if [ -z "$STALE" ] && [ -z "$SHUT" ] && [ -d "$ZD/logs" ]; then
     {
         echo "== last-run saved at $(date '+%F %T') =="
+        echo "--- touchtrace.log (last 80) ---"; tail -n 80 "$W/touchtrace.log" 2>/dev/null || true
         echo "--- epd.log ---"; tail -n 25 "$W/epd.log" 2>/dev/null || true
         echo "--- input.err ---"; tail -n 20 "$W/input.err" 2>/dev/null || true
         echo "--- vdmemd.log ---"; tail -n 20 "$W/vdmemd.log" 2>/dev/null || true
@@ -186,7 +187,8 @@ fi
 rm -rf "$X" "$FZ" "$W/alarmfix" "$W/exiting" "$W/thawing" "$W/stop-bundle"
 rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W/saver.t0" \
       "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
-      "$W/lastinput" "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/installing" \
+      "$W/lastinput" "$W/lastpoke" "$W/touchtrace.on" "$W/touchtrace.last" "$W/touchtrace.log" "$W/ui.ready" \
+      "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/installing" \
       "$W/hosts" "$W/cmdline" "$W/gestures" "$W/inject" "$W/weread.act" "$W/fb0.rotate.orig" "$W/epd.log" \
       "$W/input.log" "$W/input.err" "$W/vdmemd.log" "$W/vdmemd.restarts" "$W/minipanel.log" "$W/shutw.log"
 
