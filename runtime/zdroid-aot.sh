@@ -85,11 +85,13 @@ case "$MODE" in
         _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
         _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
         _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
+        _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0)
+        case "$_last_pb" in ''|*[!0-9]*) _last_pb=0 ;; esac
         _int_s=$(( ${AOT_BOOT_INTERVAL_D:-7} * 86400 ))
         [ "$_int_s" -le 0 ] 2>/dev/null && _int_s=604800
         if [ "$_cur_f" = speed-profile ]; then
-            # 已是 speed-profile：至少间隔 7 天且时钟有效、有新热点才触发充电检查，防重复写盘
-            if [ "$_now" -lt 1700000000 ] 2>/dev/null || [ $((_now - _last)) -lt "$_int_s" ] 2>/dev/null || [ "$_cur_pb" -lt 4096 ] 2>/dev/null; then
+            # 已是 speed-profile：至少间隔 7 天且时钟有效才进入充电空闲等待（档案变化在 SIGUSR1 刷盘后再比对）
+            if [ "$_now" -lt 1700000000 ] 2>/dev/null || [ $((_now - _last)) -lt "$_int_s" ] 2>/dev/null; then
                 : > "$W/aot.done" 2>/dev/null || true
                 exit 0
             fi
@@ -117,6 +119,11 @@ case "$MODE" in
         fi
         _pb=$(profile_bytes); _pb=${_pb:-0}
         if [ "$_pb" -lt 4096 ] 2>/dev/null; then
+            exit 0
+        fi
+        if [ "$_cur_f" = speed-profile ] && [ "$_pb" -eq "$_last_pb" ] 2>/dev/null; then
+            : > "$W/aot.done" 2>/dev/null || true
+            t "aot(auto): profile unchanged (${_pb}B), skipping"
             exit 0
         fi ;;
     compile|smart|speed)

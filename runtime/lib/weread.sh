@@ -186,7 +186,7 @@ weread_install_pending_apks() {
                     t "weread: installed $_bn (${_apk_pkg:-unknown}) OK"
                     rm -f "$SYS/preinstall/$_bn" "/mnt/us/zdroid-apks/$_bn" "/mnt/base-us/zdroid-apks/$_bn" 2>/dev/null || true
                     if [ -z "$_apk_pkg" ] || [ "$_apk_pkg" = "$_pkg" ]; then
-                        rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" 2>/dev/null || true
+                        rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot.warmup" "$SYS/data/.zd-aot-v2" 2>/dev/null || true
                     fi ;;
                 *)
                     t "weread: install $_bn FAILED: $(printf '%s' "$_res" | tr '\r\n' ' ' | cut -c1-160)"
@@ -315,18 +315,32 @@ weread_after_boot() {
         case "${_cur_oat:-none}" in
             speed|everything) ;;
             speed-profile)
-                # 已是 speed-profile：开机距上次检查满 AOT_BOOT_INTERVAL_D 天（默认 7 天）且有新热点（>=4KB）时，
-                # 调用 --check-prof true 由 profman 去重判定（真新增 >=2% 才合编，否则 3–5s 跳过并刷新 .zd-aot.ts）
+                # 已是 speed-profile：先用 primary.prof 字节数 vs .zd-aot.pb 做 0 秒快筛（无变化绝不启动 profman）；
+                # 1) 磨合期（前 AOT_WARMUP_RUNS=5 次有新热点变化的开机）：每次走 --check-prof true 由 profman 精确去重
+                # 2) 磨合期满后：开机距上次检查满 AOT_BOOT_INTERVAL_D=7 天且档案有变化才例行体检
+                _warmup_max=${AOT_WARMUP_RUNS:-5}
+                _warmup_n=$(cat "$SYS/data/.zd-aot.warmup" 2>/dev/null || echo 0)
+                case "$_warmup_n" in ''|*[!0-9]*) _warmup_n=0 ;; esac
+                _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0)
+                case "$_last_pb" in ''|*[!0-9]*) _last_pb=0 ;; esac
                 _int_d=${AOT_BOOT_INTERVAL_D:-7}
                 _now_ts=$(date +%s 2>/dev/null || echo 0); _now_ts=${_now_ts:-0}
                 _last_ts=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last_ts=${_last_ts:-0}
-                if [ "$_int_d" -gt 0 ] 2>/dev/null \
-                   && [ "$_now_ts" -ge 1700000000 ] 2>/dev/null \
-                   && [ "$_cur_pb" -ge 4096 ] 2>/dev/null \
-                   && [ $((_now_ts - _last_ts)) -ge $((_int_d * 86400)) ] 2>/dev/null; then
-                    t "weread: ${_int_d}d AOT check due (age=$(( (_now_ts - _last_ts) / 86400 ))d, prof=${_cur_pb}B), running --check-prof true"
-                    zd_splash "正在例行检查阅读热点（无新增将快速跳过）…" 32
-                    ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart || true
+                if [ "$_cur_pb" -ge 4096 ] 2>/dev/null && [ "$_cur_pb" -ne "$_last_pb" ] 2>/dev/null; then
+                    if [ "$_warmup_max" -gt 0 ] 2>/dev/null && [ "$_warmup_n" -lt "$_warmup_max" ] 2>/dev/null; then
+                        _wn=$((_warmup_n + 1))
+                        t "weread: warmup AOT check ${_wn}/${_warmup_max} (prof=${_last_pb}B -> ${_cur_pb}B), running --check-prof true"
+                        zd_splash "正在磨合检查阅读热点（${_wn}/${_warmup_max}，无新增将快速跳过）…" 32
+                        if ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart; then
+                            echo "$_wn" > "$SYS/data/.zd-aot.warmup" 2>/dev/null || true
+                        fi
+                    elif [ "$_int_d" -gt 0 ] 2>/dev/null \
+                         && [ "$_now_ts" -ge 1700000000 ] 2>/dev/null \
+                         && [ $((_now_ts - _last_ts)) -ge $((_int_d * 86400)) ] 2>/dev/null; then
+                        t "weread: ${_int_d}d AOT check due (age=$(( (_now_ts - _last_ts) / 86400 ))d, prof=${_last_pb}B -> ${_cur_pb}B), running --check-prof true"
+                        zd_splash "正在例行检查阅读热点（无新增将快速跳过）…" 32
+                        ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" smart || true
+                    fi
                 fi ;;
             interpret-only)
                 # 若已经积累 >= 4KB 热点档案，趁微信读书尚未启动（内存最充裕）一步离线升级到 speed-profile（自带硬链接原子回滚）

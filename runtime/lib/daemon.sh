@@ -24,7 +24,7 @@ status_write() {
         echo "wifi=${_wifi:-0}"
         echo "invert=${KFB_INVERT:-0}"
         echo "directboot=0"
-        echo "minibuild=kpw4-1.1.1"
+        echo "minibuild=kpw4-1.1.2"
         echo "memfree_mb=${_mem:-0}"
         echo "memavail_mb=${_mem:-0}"
         echo "diskfree_mb=${_disk:-0}"
@@ -174,9 +174,11 @@ vdmemd_start() {
     [ -x "$ZD/bin/vdmemd" ] && ! alive "$W/vdmemd.pid" || return 0
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     _ex="${_pkg},com.zdroid.home"
+    _tts=""
+    [ "${VDMEMD_COMPACT:-0}" = 1 ] && _tts="$X/touch_ts"
     ( cd / && exec env VDMEMD_FREEZE=1 VDMEMD_PARASITE=1 \
         VDMEMD_EXCLUDE="$_ex" IDLE_FREEZE_EXCLUDE="$_ex" \
-        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" --touch-ts "$X/touch_ts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
+        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" --touch-ts "$_tts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
     echo $! > "$W/vdmemd.pid"
 }
 
@@ -303,7 +305,7 @@ cmd_listen() {
                           *Success*)
                               t "daemon: uninstalled $_upkg OK"
                               if [ "$_upkg" = "${WEREAD_PKG:-com.tencent.weread.eink}" ]; then
-                                  rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot-v2" \
+                                  rm -f "$SYS/data/.zd-slim-vc" "$SYS/data/.zd-slim-vc2" "$SYS/data/.zd-aot.ts" "$SYS/data/.zd-aot.pb" "$SYS/data/.zd-aot.warmup" "$SYS/data/.zd-aot-v2" \
                                         "$W/weread.act" "$W/aot.done" 2>/dev/null || true
                               fi
                               printf 'OK|%s|%s\n' "$_upkg" "$_tok" > "$_ut" ;;
