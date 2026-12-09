@@ -8,10 +8,24 @@ X=$W/kfb
 SYS=/mnt/base-us/system/zdroid-kpw4
 AL=/dev/shm/zdroid-kpw4-actions.log
 
-# poke 每次触摸都会回调，走快速路径避免重复读取 U 盘/系统盘配置
+# poke 每 20 秒在触摸抬手瞬间回调：快速写 lastinput，把 D-Bus 重置屏保节流到 90 秒一次并延迟 2 秒后台执行，避开单核翻页渲染窗口
 if [ "$1" = poke ]; then
-    touch "$W/lastinput" 2>/dev/null || true
-    lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true
+    _now=$(date +%s 2>/dev/null || echo 0)
+    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    printf '%s\n' "$_now" > "$W/lastinput" 2>/dev/null || true
+    _lp=0
+    [ -r "$W/lastpoke" ] && read -r _lp < "$W/lastpoke" 2>/dev/null || _lp=0
+    case "$_lp" in ''|*[!0-9]*) _lp=0 ;; esac
+    if [ "$_now" -eq 0 ] || [ "$_now" -lt "$_lp" ] || [ $((_now - _lp)) -ge 90 ]; then
+        printf '%s\n' "$_now" > "$W/lastpoke" 2>/dev/null || true
+        (
+            sleep 2
+            [ -f "$W/pid" ] && [ ! -f "$W/saver_frozen" ] && [ ! -f "$X/ctl/sleep" ] || exit 0
+            _sc=; [ -r "$W/sleep.cur" ] && read -r _sc < "$W/sleep.cur" 2>/dev/null || true
+            [ "$_sc" = saver ] && exit 0
+            lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true
+        ) </dev/null >/dev/null 2>&1 &
+    fi
     exit 0
 fi
 
@@ -142,7 +156,4 @@ case "$1" in
     tr)     POS=tr; run_action "${G_TR:-clear}" ;;
     bl)     POS=bl; run_action "${G_BL:-kindle}" ;;
     br)     POS=br; run_action "${G_BR:-stop}" ;;
-    poke)
-        touch "$W/lastinput" 2>/dev/null || true
-        lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null || true ;;
 esac

@@ -205,7 +205,7 @@ kpw4_mem_restore() {
 # 诊断证据（diag ANR）：翻页 Input dispatching timed out 5.6s，同期 WeRead/system_server 数千次
 # major fault + falcon_blkd/kswapd 飙高。阅读中仍 --drop 会打掉 odex/apk 页缓存，下一翻页从 eMMC
 # 主缺页读回，单核被 I/O 堵住数秒。策略：开机前 60s 用短间隔清冗余；之后拉长间隔，且触摸后
-# CACHE_DEDUP_IDLE_S 秒内完全跳过 drop。
+# CACHE_DEDUP_IDLE_S 秒内完全跳过 drop（合并 perf 分支的 boot/read 双间隔思路）。
 kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
@@ -227,21 +227,35 @@ kpw4_dedup_start() {
                 sleep 30
                 continue
             fi
-            _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+            _up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
             _iv=$_read_s
-            [ $((_now - _t0)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
+            [ $((_up - _t0)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
 
             # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存
+            # 用 wall-clock（与 lastinput/touch 文件 mtime 或内写 epoch 对齐），不用 uptime
             _skip=0
             if [ "$_idle_s" -gt 0 ] 2>/dev/null; then
-                for _tsf in "$X/touch_ts" "$X/lasttouch" "$W/lastinput"; do
-                    [ -e "$_tsf" ] || continue
-                    _age=$((_now - $(stat -c %Y "$_tsf" 2>/dev/null || echo 0)))
-                    if [ "$_age" -ge 0 ] 2>/dev/null && [ "$_age" -lt "$_idle_s" ] 2>/dev/null; then
-                        _skip=1
-                        break
-                    fi
-                done
+                _now=$(date +%s 2>/dev/null || echo 0)
+                case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+                if [ "$_now" -gt 0 ] 2>/dev/null; then
+                    for _tsf in "$W/lastinput" "$X/touch_ts" "$X/lasttouch"; do
+                        [ -e "$_tsf" ] || continue
+                        _ts=
+                        read -r _ts < "$_tsf" 2>/dev/null || _ts=
+                        case "$_ts" in ''|*[!0-9]*) _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0) ;; esac
+                        case "$_ts" in ''|*[!0-9]*) continue ;; esac
+                        # 内容若是 uptime 小数位级（远小于 epoch），改用 mtime
+                        if [ "$_ts" -lt 1000000000 ] 2>/dev/null; then
+                            _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0)
+                            case "$_ts" in ''|*[!0-9]*) continue ;; esac
+                        fi
+                        _age=$((_now - _ts))
+                        if [ "$_age" -ge 0 ] 2>/dev/null && [ "$_age" -lt "$_idle_s" ] 2>/dev/null; then
+                            _skip=1
+                            break
+                        fi
+                    done
+                fi
             fi
             [ "$_skip" = 0 ] && "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
             sleep "$_iv"
@@ -331,8 +345,8 @@ kpw4_android_props() {
     _bp_set "$_f" dalvik.vm.heapstartsize 8m
     _bp_set "$_f" dalvik.vm.heapgrowthlimit 128m
     _bp_set "$_f" dalvik.vm.heapsize 192m
-    _bp_set "$_f" dalvik.vm.heapminfree 512k
-    _bp_set "$_f" dalvik.vm.heapmaxfree 2m
+    _bp_set "$_f" dalvik.vm.heapminfree 2m
+    _bp_set "$_f" dalvik.vm.heapmaxfree 8m
     _bp_set "$_f" dalvik.vm.heaptargetutilization 0.75
     _bp_set "$_f" dalvik.vm.dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.image-dex2oat-threads 1
