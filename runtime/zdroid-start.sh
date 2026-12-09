@@ -110,11 +110,11 @@ start_helpers() {
 
     kpw4_dedup_start
 
-    # 轻量触摸时间线：默认开；落 /dev/shm，供 Stop/Diag 导出（user.conf 可设 TOUCHTRACE=0）
+    # 轻量触摸时间线：默认关；落 /dev/shm，仅调试时 user.conf 设 TOUCHTRACE=1
     rm -f "$W/touchtrace.on" "$W/ui.ready" 2>/dev/null || true
     : > "$W/touchtrace.log" 2>/dev/null || true
     : > "$W/touchtrace.last" 2>/dev/null || true
-    if [ "${TOUCHTRACE:-1}" != 0 ]; then
+    if [ "${TOUCHTRACE:-0}" != 0 ]; then
         : > "$W/touchtrace.on" 2>/dev/null || true
         t "touchtrace: enabled (tmpfs poke timeline)"
     else

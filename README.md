@@ -198,7 +198,7 @@ sync
 
 ![KPW4 4.1.15 运行时架构与实机优化对比](docs/images/architecture-perf.png)
 
-- **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），开机前 60s 每 `3s`、阅读态每 `15s` 清理冗余页缓存，且最近触摸 `25s` 内跳过 `--drop`（避免打掉 `base.odex` 引发翻页数秒卡顿）；eMMC `128 KB` / loop `64 KB` 预读。本地若曾把 `CACHE_DEDUP_S` 改成 `10`，热更覆盖 `zdroid.conf` 后以仓库默认（15s + idle-skip）为准，仍可用 `user.conf` 覆盖。
+- **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），开机前 60s 每 `3s`、阅读态每 `15s` 清理冗余页缓存，且最近触摸 `45s` 内跳过 `--drop`（避免打掉 `base.odex` 引发翻页数秒卡顿）；eMMC `128 KB` / loop `64 KB` 预读。本地若曾把 `CACHE_DEDUP_S` 改成 `10`，热更覆盖 `zdroid.conf` 后以仓库默认（15s + idle-skip）为准，仍可用 `user.conf` 覆盖。
 - **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=30`、`BOOST_MS=550`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
 - **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（约 **40 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；支持书架长按卸载第三方 App、纯 Java `ApkPkgReader` 精准解析待装 APK 包名；分段黑白调光条（步长 `1`）+ 零灰幕防残影设计；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
 - **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的任意参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。

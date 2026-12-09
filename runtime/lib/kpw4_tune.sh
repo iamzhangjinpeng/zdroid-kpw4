@@ -220,7 +220,7 @@ kpw4_dedup_start() {
     esac
     _boot_s=${CACHE_DEDUP_BOOT_S:-3}
     _read_s=${CACHE_DEDUP_S:-15}
-    _idle_s=${CACHE_DEDUP_IDLE_S:-25}
+    _idle_s=${CACHE_DEDUP_IDLE_S:-45}
     (
         _t_ready=
         while [ -f "$W/pid" ]; do
