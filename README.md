@@ -37,7 +37,27 @@
    - 把 `zdroid-kpw4-1.1.2` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
    - 把 `zdroid-kpw4-1.1.2/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
    - 把你准备好的 **微信读书 `2.1.2` APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
-4. 在电脑上**安全弹出 Kindle**，拔掉数据线。
+4. **拷贝完成后，拔线前请对照下面核对 Kindle U 盘目录结构**（最常见报错 `Missing .../assets/bin` 都是因为忘了解压 `.tar.gz` 或多套/少套了一层 `assets` 文件夹）：
+   ```text
+   Kindle 根目录/
+   ├── documents/
+   │   └── ZDroid-Install.sh
+   ├── zdroid-apks/
+   │   └── 微信读书_2.1.2.apk
+   └── zdroid-kpw4-src/
+       ├── runtime/
+       ├── config/
+       ├── entries/
+       ├── installer/
+       ├── tools/
+       ├── LICENSE
+       └── assets/                    ← 必须刚好这一层（不要多套 assets/assets/）
+           ├── bin/                   ← 点进去能看到 fbink、veradroid-epd 等文件
+           ├── kmod/
+           └── rootfs/
+               └── kpw4-rootfs.tar.gz
+   ```
+5. 核对无误后，在电脑上**安全弹出 Kindle**，拔掉数据线。
 
 #### 方法 B：macOS / Linux 命令行一键完成（如果你习惯终端）
 ```sh
