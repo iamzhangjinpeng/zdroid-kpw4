@@ -219,7 +219,7 @@ kpw4_dedup_start() {
     esac
     _boot_s=${CACHE_DEDUP_BOOT_S:-3}
     _read_s=${CACHE_DEDUP_S:-15}
-    _idle_s=${CACHE_DEDUP_IDLE_S:-8}
+    _idle_s=${CACHE_DEDUP_IDLE_S:-25}
     (
         _t0=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
         while [ -f "$W/pid" ]; do
@@ -231,30 +231,35 @@ kpw4_dedup_start() {
             _iv=$_read_s
             [ $((_up - _t0)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
 
-            # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存
-            # 用 wall-clock（与 lastinput/touch 文件 mtime 或内写 epoch 对齐），不用 uptime
+            # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存。
+            # 优先 touch_ts/lasttouch（随触摸更新）；lastinput 可能仅随 poke 节流刷新。
+            # 取所有来源中「最新一次触摸」的年龄，与 wall-clock 比较。
             _skip=0
             if [ "$_idle_s" -gt 0 ] 2>/dev/null; then
                 _now=$(date +%s 2>/dev/null || echo 0)
                 case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
                 if [ "$_now" -gt 0 ] 2>/dev/null; then
-                    for _tsf in "$W/lastinput" "$X/touch_ts" "$X/lasttouch"; do
+                    _best=
+                    for _tsf in "$X/touch_ts" "$X/lasttouch" "$W/lastinput"; do
                         [ -e "$_tsf" ] || continue
                         _ts=
                         read -r _ts < "$_tsf" 2>/dev/null || _ts=
                         case "$_ts" in ''|*[!0-9]*) _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0) ;; esac
                         case "$_ts" in ''|*[!0-9]*) continue ;; esac
-                        # 内容若是 uptime 小数位级（远小于 epoch），改用 mtime
+                        # 内容若是 uptime 量级（远小于 epoch），改用 mtime
                         if [ "$_ts" -lt 1000000000 ] 2>/dev/null; then
                             _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0)
                             case "$_ts" in ''|*[!0-9]*) continue ;; esac
                         fi
                         _age=$((_now - _ts))
-                        if [ "$_age" -ge 0 ] 2>/dev/null && [ "$_age" -lt "$_idle_s" ] 2>/dev/null; then
-                            _skip=1
-                            break
+                        [ "$_age" -ge 0 ] 2>/dev/null || continue
+                        if [ -z "$_best" ] || [ "$_age" -lt "$_best" ] 2>/dev/null; then
+                            _best=$_age
                         fi
                     done
+                    if [ -n "$_best" ] && [ "$_best" -lt "$_idle_s" ] 2>/dev/null; then
+                        _skip=1
+                    fi
                 fi
             fi
             [ "$_skip" = 0 ] && "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
