@@ -345,8 +345,8 @@ kpw4_android_props() {
     _bp_set "$_f" dalvik.vm.heapstartsize 8m
     _bp_set "$_f" dalvik.vm.heapgrowthlimit 128m
     _bp_set "$_f" dalvik.vm.heapsize 192m
-    _bp_set "$_f" dalvik.vm.heapminfree 2m
-    _bp_set "$_f" dalvik.vm.heapmaxfree 8m
+    _bp_set "$_f" dalvik.vm.heapminfree 512k
+    _bp_set "$_f" dalvik.vm.heapmaxfree 2m
     _bp_set "$_f" dalvik.vm.heaptargetutilization 0.75
     _bp_set "$_f" dalvik.vm.dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.image-dex2oat-threads 1
