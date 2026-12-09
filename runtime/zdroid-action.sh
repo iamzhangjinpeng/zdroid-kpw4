@@ -8,15 +8,21 @@ X=$W/kfb
 SYS=/mnt/base-us/system/zdroid-kpw4
 AL=/dev/shm/zdroid-kpw4-actions.log
 
-# poke 每 20 秒在触摸抬手瞬间回调：快速写 lastinput，把 D-Bus 重置屏保节流到 90 秒一次并延迟 2 秒后台执行，避开单核翻页渲染窗口
+# poke：veradroid-input 在触摸抬手时回调。快速刷新 lastinput；D-Bus 重置屏保节流到 90s 一次并延迟 2s 后台执行，避开单核翻页渲染窗口
 if [ "$1" = poke ]; then
     _now=$(date +%s 2>/dev/null || echo 0)
     case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
-    printf '%s\n' "$_now" > "$W/lastinput" 2>/dev/null || true
+    if [ "$_now" -gt 0 ] 2>/dev/null; then
+        printf '%s\n' "$_now" > "$W/lastinput" 2>/dev/null || true
+    else
+        # 时钟不可用时仍更新 mtime，供 CACHE_DEDUP_IDLE_S 跳过 drop；不打 lipc，避免节流失效
+        : >> "$W/lastinput" 2>/dev/null || touch "$W/lastinput" 2>/dev/null || true
+        exit 0
+    fi
     _lp=0
     [ -r "$W/lastpoke" ] && read -r _lp < "$W/lastpoke" 2>/dev/null || _lp=0
     case "$_lp" in ''|*[!0-9]*) _lp=0 ;; esac
-    if [ "$_now" -eq 0 ] || [ "$_now" -lt "$_lp" ] || [ $((_now - _lp)) -ge 90 ]; then
+    if [ "$_now" -lt "$_lp" ] || [ $((_now - _lp)) -ge 90 ]; then
         printf '%s\n' "$_now" > "$W/lastpoke" 2>/dev/null || true
         (
             sleep 2
