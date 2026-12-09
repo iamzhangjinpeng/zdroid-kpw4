@@ -124,19 +124,21 @@ fi
     dump_file "9. Host start.log" "$ZD/logs/start.log" 80
     dump_file "10. Host install.log" "$ZD/logs/install.log" 80
     dump_file "11. Host fsck.log" "$ZD/logs/fsck.log" 40
-    dump_file "12. Host last-run.log" "$ZD/logs/last-run.log" 60
+    dump_file "12. Host last-run.log" "$ZD/logs/last-run.log" 100
     dump_file "13. Stop log" "/tmp/zdroid-kpw4-stop.log" 60
     dump_file "13b. Saved stop log" "$ZD/logs/stop.log" 60
-    dump_file "14. EPD bridge log" "$W/epd.log" 80
-    dump_file "15. Input log" "$W/input.log" 60
-    dump_file "16. Input stderr" "$W/input.err" 40
-    dump_file "17. Actions log" "/dev/shm/zdroid-kpw4-actions.log" 60
-    dump_file "18. vdmemd log" "$W/vdmemd.log" 60
-    dump_file "19. vdkaf log" "$W/vdkaf.log" 40
-    dump_file "20. shutw log" "$W/shutw.log" 40
-    dump_file "20b. minipanel log" "$W/minipanel.log" 40
+    # 运行中优先读 tmpfs；Stop 后看 last-run 里的 touchtrace 段
+    dump_file "14. Touchtrace (live tmpfs)" "$W/touchtrace.log" 80
+    dump_file "15. EPD bridge log" "$W/epd.log" 80
+    dump_file "16. Input log" "$W/input.log" 60
+    dump_file "17. Input stderr" "$W/input.err" 40
+    dump_file "18. Actions log" "/dev/shm/zdroid-kpw4-actions.log" 60
+    dump_file "19. vdmemd log" "$W/vdmemd.log" 60
+    dump_file "20. vdkaf log" "$W/vdkaf.log" 40
+    dump_file "21. shutw log" "$W/shutw.log" 40
+    dump_file "21b. minipanel log" "$W/minipanel.log" 40
 
-    echo "--- 21. Android crash dropbox / ANR / tombstones / logcat ---"
+    echo "--- 22. Android crash dropbox / ANR / tombstones / logcat ---"
     if [ -d "$SYS/data/system/dropbox" ]; then
         for _df in $(ls -t "$SYS/data/system/dropbox"/*crash* "$SYS/data/system/dropbox"/*anr* "$SYS/data/system/dropbox"/*wtf* 2>/dev/null | head -n 4); do
             [ -f "$_df" ] || continue

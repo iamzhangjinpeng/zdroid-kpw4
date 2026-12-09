@@ -110,6 +110,16 @@ start_helpers() {
 
     kpw4_dedup_start
 
+    # 轻量触摸时间线：默认开；落 /dev/shm，供 Stop/Diag 导出（user.conf 可设 TOUCHTRACE=0）
+    rm -f "$W/touchtrace.on" "$W/touchtrace.last" 2>/dev/null || true
+    : > "$W/touchtrace.log" 2>/dev/null || true
+    if [ "${TOUCHTRACE:-1}" != 0 ]; then
+        : > "$W/touchtrace.on" 2>/dev/null || true
+        t "touchtrace: enabled (tmpfs poke timeline)"
+    else
+        t "touchtrace: disabled"
+    fi
+
     # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（仅 VDMEMD_COMPACT=1 时才传 --touch-ts）
     vdmemd_start
 

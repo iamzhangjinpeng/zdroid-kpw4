@@ -262,7 +262,16 @@ kpw4_dedup_start() {
                     fi
                 fi
             fi
-            [ "$_skip" = 0 ] && "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
+            if [ "$_skip" = 0 ]; then
+                "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
+                # 与 poke 时间线对齐：仅在真正 drop 时记一行（频率低，可忽略开销）
+                if [ -f "$W/touchtrace.on" ]; then
+                    _de=$(date +%s 2>/dev/null || echo 0)
+                    _du=0
+                    read -r _du _ < /proc/uptime 2>/dev/null || _du=0
+                    printf 'epoch=%s up=%s drop\n' "$_de" "$_du" >> "$W/touchtrace.log" 2>/dev/null || true
+                fi
+            fi
             sleep "$_iv"
         done
     ) </dev/null >/dev/null 2>&1 &

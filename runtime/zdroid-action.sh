@@ -19,6 +19,25 @@ if [ "$1" = poke ]; then
         : >> "$W/lastinput" 2>/dev/null || touch "$W/lastinput" 2>/dev/null || true
         exit 0
     fi
+    # 轻量触摸时间线（仅 tmpfs；由 start 写入 touchtrace.on）。dt_s<=1 标 suspect_double，便于坐实「没反应又点一下」。
+    if [ -f "$W/touchtrace.on" ]; then
+        _up=0
+        read -r _up _ < /proc/uptime 2>/dev/null || _up=0
+        _prev=0
+        read -r _prev < "$W/touchtrace.last" 2>/dev/null || _prev=0
+        case "$_prev" in ''|*[!0-9]*) _prev=0 ;; esac
+        _dt=0
+        [ "$_prev" -gt 0 ] 2>/dev/null && _dt=$((_now - _prev))
+        [ "$_dt" -ge 0 ] 2>/dev/null || _dt=0
+        printf '%s\n' "$_now" > "$W/touchtrace.last" 2>/dev/null || true
+        _tag=
+        if [ "$_prev" -gt 0 ] 2>/dev/null && [ "$_dt" -le 1 ] 2>/dev/null; then
+            _tag=" suspect_double"
+        elif [ "$_prev" -gt 0 ] 2>/dev/null && [ "$_dt" -eq 2 ] 2>/dev/null; then
+            _tag=" suspect_near"
+        fi
+        printf 'epoch=%s up=%s dt_s=%s poke%s\n' "$_now" "$_up" "$_dt" "$_tag" >> "$W/touchtrace.log" 2>/dev/null || true
+    fi
     _lp=0
     [ -r "$W/lastpoke" ] && read -r _lp < "$W/lastpoke" 2>/dev/null || _lp=0
     case "$_lp" in ''|*[!0-9]*) _lp=0 ;; esac
