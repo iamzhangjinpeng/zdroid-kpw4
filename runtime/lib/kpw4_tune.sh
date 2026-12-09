@@ -201,7 +201,7 @@ kpw4_mem_restore() {
     fi
 }
 
-# --- 3. 4.1.15 双层 loop 页缓存去重（同时丢弃镜像文件与 loop0 底层块设备冗余缓存，每 3s 一次）---
+# --- 3. 4.1.15 双层 loop 页缓存去重（同时丢弃镜像文件与 loop0 底层块设备冗余缓存；启动期 3s，阅读期按 CACHE_DEDUP_S）---
 kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
@@ -220,11 +220,15 @@ kpw4_dedup_start() {
                 continue
             fi
             "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
-            sleep "${CACHE_DEDUP_S:-3}"
+            if [ -f "$W/booted" ]; then
+                sleep "${CACHE_DEDUP_S:-10}"
+            else
+                sleep 3
+            fi
         done
     ) </dev/null >/dev/null 2>&1 &
     echo $! > "$W/dedup.pid"
-    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, every ${CACHE_DEDUP_S:-3}s)"
+    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot 3s / read ${CACHE_DEDUP_S:-10}s)"
 }
 
 kpw4_dedup_stop() {
@@ -307,8 +311,8 @@ kpw4_android_props() {
     _bp_set "$_f" dalvik.vm.heapstartsize 8m
     _bp_set "$_f" dalvik.vm.heapgrowthlimit 128m
     _bp_set "$_f" dalvik.vm.heapsize 192m
-    _bp_set "$_f" dalvik.vm.heapminfree 512k
-    _bp_set "$_f" dalvik.vm.heapmaxfree 2m
+    _bp_set "$_f" dalvik.vm.heapminfree 2m
+    _bp_set "$_f" dalvik.vm.heapmaxfree 8m
     _bp_set "$_f" dalvik.vm.heaptargetutilization 0.75
     _bp_set "$_f" dalvik.vm.dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.image-dex2oat-threads 1
