@@ -74,7 +74,7 @@ weread_slim_components() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     grep -q "^$_pkg " "$SYS/data/system/packages.list" 2>/dev/null || return 0
     _vc=$(sed -n "s#.*<package name=\"$_pkg\" .* version=\"\([0-9]*\)\".*#\1#p" "$SYS/data/system/packages.xml" 2>/dev/null | head -n 1)
-    [ -n "$_vc" ] && [ "$(cat "$SYS/data/.zd-slim-vc2" 2>/dev/null)" = "$_vc" ] && return 0
+    [ -n "$_vc" ] && [ "$(cat "$SYS/data/.zd-slim-vc2" 2>/dev/null)" = "${_vc}+r2" ] && return 0
 
     _pref=$(zd_in) || return 0
     _ok=$(
@@ -93,6 +93,11 @@ weread_slim_components() {
             com.xiaomi.push.service.XMJobService \
             com.xiaomi.push.service.receivers.PingReceiver \
             com.huawei.hms.support.api.push.service.HmsMsgService \
+            com.heytap.msp.push.service.DataMessageCallbackService \
+            com.heytap.msp.push.service.CompatibleDataMessageCallbackService \
+            com.vivo.push.sdk.service.CommandClientService \
+            com.meizu.cloud.pushsdk.NotificationService \
+            com.tencent.bugly.beta.upgrade.UpgradeStateListener \
         | zd_timeout 60 $_pref /system/bin/sh -c '
             export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system
             p=$1; ok=0; seg=0
@@ -110,7 +115,7 @@ weread_slim_components() {
     )
     _cnt=${_ok%%:*}; _seg=${_ok#*:}
     if [ "${_cnt:-0}" -gt 0 ] 2>/dev/null; then
-        [ -n "$_vc" ] && echo "$_vc" > "$SYS/data/.zd-slim-vc2" 2>/dev/null || true
+        [ -n "$_vc" ] && echo "${_vc}+r2" > "$SYS/data/.zd-slim-vc2" 2>/dev/null || true
     fi
     t "weread: slim disabled ${_cnt:-0} component(s), SegmentService=${_seg:-0} (vc=${_vc:-?})"
 }
@@ -318,6 +323,10 @@ weread_after_boot() {
                 # 已是 speed-profile：先用 primary.prof 字节数 vs .zd-aot.pb 做 0 秒快筛（无变化绝不启动 profman）；
                 # 1) 磨合期（前 AOT_WARMUP_RUNS=5 次有新热点变化的开机）：每次走 --check-prof true 由 profman 精确去重
                 # 2) 磨合期满后：开机距上次检查满 AOT_BOOT_INTERVAL_D=7 天且档案有变化才例行体检
+                if [ -f "$ZD/.reset-aot-warmup" ]; then
+                    rm -f "$SYS/data/.zd-aot.warmup" "$ZD/.reset-aot-warmup" 2>/dev/null || true
+                    t "weread: reset AOT warmup counter to 0"
+                fi
                 _warmup_max=${AOT_WARMUP_RUNS:-5}
                 _warmup_n=$(cat "$SYS/data/.zd-aot.warmup" 2>/dev/null || echo 0)
                 case "$_warmup_n" in ''|*[!0-9]*) _warmup_n=0 ;; esac

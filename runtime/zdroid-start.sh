@@ -121,7 +121,7 @@ start_helpers() {
         t "touchtrace: disabled"
     fi
 
-    # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（仅 VDMEMD_COMPACT=1 时才传 --touch-ts）
+    # vdmemd：保护微信读书前台不换出，低内存时优雅压后台（VDMEMD_COMPACT=0 时传 --touch-ts "" 显式禁用 3 分钟 compact）
     vdmemd_start
 
     # 关机钩子：二进制与全部脚本复制到 tmpfs 运行，绝不占住 /mnt/base-us

@@ -92,6 +92,13 @@ case "$MODE" in
                 && cp -f "$REPO/entries/$_e" "$TARGET/documents/$_e" 2>/dev/null || true
         done
         cp -f "$REPO/tools/diag-kpw4.sh" "$_dst/tools/diag-kpw4.sh"
+        if [ -f "$REPO/assets/bin/vdminipanel" ] && [ -d "$_dst/bin" ] \
+            && ! cmp -s "$REPO/assets/bin/vdminipanel" "$_dst/bin/vdminipanel" 2>/dev/null; then
+            [ -f "$_dst/bin/vdminipanel" ] && cp -f "$_dst/bin/vdminipanel" "$_bak/vdminipanel" 2>/dev/null || true
+            cp -f "$REPO/assets/bin/vdminipanel" "$_dst/bin/vdminipanel"
+            chmod 755 "$_dst/bin/vdminipanel" 2>/dev/null || true
+            echo "[deploy] updated $_dst/bin/vdminipanel"
+        fi
         find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         echo "[deploy] updated $_dst (previous version backed up to $_bak)" ;;
@@ -102,6 +109,11 @@ case "$MODE" in
         ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4 ]; mkdir -p /mnt/base-us/zdroid-kpw4/backup.prev /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/tools /mnt/base-us/zdroid-kpw4/entries; rm -rf /mnt/base-us/zdroid-kpw4/backup.prev/*; [ -d /mnt/base-us/zdroid-kpw4/runtime ] && cp -rf /mnt/base-us/zdroid-kpw4/runtime /mnt/base-us/zdroid-kpw4/backup.prev/; [ -d /mnt/base-us/zdroid-kpw4/config ] && cp -rf /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/backup.prev/'
         tar --format=ustar -cf - -C "$REPO" runtime config/zdroid.conf entries tools/diag-kpw4.sh \
             | ssh "$TARGET" 'set -e; tar -xf - -C /mnt/base-us/zdroid-kpw4; chmod 755 /mnt/base-us/zdroid-kpw4/runtime/*.sh /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/base-us/zdroid-kpw4/tools/*.sh 2>/dev/null || true; for _e in ZDroid-WeRead.sh ZDroid-Diag.sh; do [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done; for _e in ZDroid-Stop.sh ZDroid-AOT.sh ZDroid-Install.sh; do [ -f "/mnt/us/documents/$_e" ] && [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done'
+        if [ -f "$REPO/assets/bin/vdminipanel" ]; then
+            tar --format=ustar -cf - -C "$REPO/assets/bin" vdminipanel \
+                | ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/bin ] && tar -xf - -C /mnt/base-us/zdroid-kpw4/bin && chmod 755 /mnt/base-us/zdroid-kpw4/bin/vdminipanel'
+            echo "[deploy] synced bin/vdminipanel"
+        fi
         echo "[deploy] SSH deploy complete. Changes take effect on next restart (or run zdroid-stop.sh && zdroid-start.sh)." ;;
     --rollback-ssh)
         [ -n "$TARGET" ] || usage

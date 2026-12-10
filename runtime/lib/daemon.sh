@@ -24,7 +24,7 @@ status_write() {
         echo "wifi=${_wifi:-0}"
         echo "invert=${KFB_INVERT:-0}"
         echo "directboot=0"
-        echo "minibuild=kpw4-1.1.2"
+        echo "minibuild=kpw4-1.1.3"
         echo "memfree_mb=${_mem:-0}"
         echo "memavail_mb=${_mem:-0}"
         echo "diskfree_mb=${_disk:-0}"
@@ -172,14 +172,16 @@ wifi_powersave_tick() {
 # --- 5. vdmemd 启动与宿主进程 OOM 保护 ---
 vdmemd_start() {
     [ -x "$ZD/bin/vdmemd" ] && ! alive "$W/vdmemd.pid" || return 0
+    # VDMEMD=0：单应用阅读场景可整体关闭内存守护（上游 Mini 默认关；省下 /proc 轮询的单核开销，lmkd 仍正常工作）
+    [ "${VDMEMD:-1}" = 0 ] && { t "vdmemd: disabled by VDMEMD=0"; return 0; }
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     _ex="${_pkg},com.zdroid.home"
-    # VDMEMD_COMPACT=0 时绝不传 --touch-ts（即便空字符串也可能被二进制当成启用 3 分钟 compact）
-    _vd_extra=
-    [ "${VDMEMD_COMPACT:-0}" = 1 ] && _vd_extra="--touch-ts $X/touch_ts"
+    # vdmemd.c L164 默认指向 /dev/shm/veradroid/kfb/touch_ts；L434 对空串直接 return 0，显式传空串避免 2s 轮询与误开 compact
+    _tts=""
+    [ "${VDMEMD_COMPACT:-0}" = 1 ] && _tts="$X/touch_ts"
     ( cd / && exec env VDMEMD_FREEZE=1 VDMEMD_PARASITE=1 \
         VDMEMD_EXCLUDE="$_ex" IDLE_FREEZE_EXCLUDE="$_ex" \
-        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" $_vd_extra ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
+        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" --touch-ts "$_tts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
     echo $! > "$W/vdmemd.pid"
 }
 
@@ -327,6 +329,23 @@ cmd_listen() {
     done
 }
 
+# --- 6b. /var（Kindle 64 MB tmpfs）防爆：对齐上游 Mini 0.4.60 var_guard ---
+# 长期不回 Kindle（tmd 被停）时 fastmetrics 每 10 分钟往 /var/tmp/fm-out-<毫秒> 写约 150 KB 遥测，只进不出；
+# /var 写满后日志/停止脚本/upstart 状态文件全部失败。用到 70% 时从最旧删起降到 60% 以下，保留最新 20 个，只删这一种遥测缓存。
+var_used() { df -k /var 2>/dev/null | awk 'NR == 2 { sub("%", "", $5); print $5 + 0 }'; }
+var_guard() {
+    _vu0=$(var_used); [ "${_vu0:-0}" -ge 70 ] 2>/dev/null || return 0
+    _vl=$(ls /var/tmp 2>/dev/null | grep '^fm-out-[0-9]*$' | sort)
+    _vc=$(printf '%s\n' "$_vl" | grep -c .); [ "${_vc:-0}" -gt 20 ] 2>/dev/null || return 0
+    _vn=0
+    for _vf in $(printf '%s\n' "$_vl" | head -n $((_vc - 20))); do
+        [ -f "/var/tmp/$_vf" ] && [ ! -L "/var/tmp/$_vf" ] || continue
+        rm -f "/var/tmp/$_vf"; _vn=$((_vn + 1))
+        [ $((_vn % 10)) = 0 ] && [ "$(var_used)" -lt 60 ] 2>/dev/null && break
+    done
+    t "var: /var was ${_vu0}% full: removed $_vn old Kindle metrics batches (/var/tmp/fm-out-*), now $(var_used)%"
+}
+
 # --- 7. 超轻看门狗（60s 周期，彻底移除 dumpsys window 与高频 fork）---
 watchdog_loop() {
     _p=$(cat "$W/pid" 2>/dev/null)
@@ -370,6 +389,7 @@ watchdog_loop() {
             fi
         fi
         [ $((_tick % 3)) -eq 1 ] && { host_oom_protect; pm_pending_guard; }
+        [ $((_tick % 5)) -eq 2 ] && var_guard
 
         [ -f "$W/booted" ] || continue
 

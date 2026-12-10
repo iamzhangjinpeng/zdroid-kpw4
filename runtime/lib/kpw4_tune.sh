@@ -305,7 +305,36 @@ kpw4_cpu_restore() {
     [ -f "$W/cpu_gov.orig" ] && [ -w "$_g" ] && cat "$W/cpu_gov.orig" > "$_g" 2>/dev/null || true
     rm -f "$W/cpu_gov.orig"
 }
+# 单核 CFS 调度切片（对齐上游 Mini 0.4.60 cfs_tune_on；KPW4 单核 A9）：首次修改前保存原值，停止时恢复
+kpw4_cfs_tune_on() {
+    [ "${CFS_TUNE:-1}" = 1 ] || return 0
+    [ "$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)" -le 1 ] 2>/dev/null || return 0
+    _cfs_ok=0; _cfs_log=
+    for _cfs_kv in "sched_latency_ns:${SCHED_LATENCY_NS:-6000000}" \
+                   "sched_min_granularity_ns:${SCHED_MIN_GRANULARITY:-750000}" \
+                   "sched_wakeup_granularity_ns:${SCHED_WAKEUP_GRANULARITY:-1000000}"; do
+        _cfs_k=${_cfs_kv%%:*}; _cfs_v=${_cfs_kv#*:}
+        _cfs_f=/proc/sys/kernel/$_cfs_k
+        [ -w "$_cfs_f" ] || continue
+        read -r _cfs_cur < "$_cfs_f" 2>/dev/null || continue
+        [ -f "$W/cfs.$_cfs_k.orig" ] || printf '%s\n' "$_cfs_cur" > "$W/cfs.$_cfs_k.orig" 2>/dev/null || continue
+        _cfs_log="$_cfs_log $_cfs_k=$_cfs_cur->$_cfs_v"
+        [ "$_cfs_cur" = "$_cfs_v" ] && continue
+        echo "$_cfs_v" > "$_cfs_f" 2>/dev/null && _cfs_ok=1
+    done
+    [ -f "$W/cfs.logged" ] || { : > "$W/cfs.logged" 2>/dev/null; t "cfs: single-core slice${_cfs_log:- (unavailable)}"; }
+}
+kpw4_cfs_tune_restore() {
+    for _cfs_k in sched_latency_ns sched_min_granularity_ns sched_wakeup_granularity_ns; do
+        [ -f "$W/cfs.$_cfs_k.orig" ] || continue
+        read -r _cfs_v < "$W/cfs.$_cfs_k.orig" 2>/dev/null
+        [ -n "$_cfs_v" ] && [ -w "/proc/sys/kernel/$_cfs_k" ] && echo "$_cfs_v" > "/proc/sys/kernel/$_cfs_k" 2>/dev/null
+        rm -f "$W/cfs.$_cfs_k.orig"
+    done
+    rm -f "$W/cfs.logged"
+}
 kpw4_cpu_tune_on() {
+    kpw4_cfs_tune_on
     _g=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
     [ -r "$_g" ] || return 0
     read -r _gov < "$_g" 2>/dev/null || return 0
@@ -328,6 +357,7 @@ kpw4_cpu_tune_on() {
     done
 }
 kpw4_cpu_tune_restore() {
+    kpw4_cfs_tune_restore
     [ -f "$W/cpu_tune.orig" ] || return 0
     while read -r _f _v; do [ -w "$_f" ] && echo "$_v" > "$_f" 2>/dev/null || true; done < "$W/cpu_tune.orig"
     rm -f "$W/cpu_tune.orig"
@@ -359,23 +389,25 @@ kpw4_android_props() {
             && chmod 600 "$SYS/data/property/persist.sys.timezone" 2>/dev/null || true
     fi
 
-    # 512 MB + 单核 A9 ART / JIT / 堆参数
+    # 512 MB + 单核 A9 ART / JIT / 堆参数（对齐上游 VeraDroid Mini 0.4.60 单核 PW4 实测 GC 余量，避免翻页连环 GC 卡死数秒）
     _bp_set "$_f" ro.vd.mini 1
     _bp_set "$_f" ro.config.low_ram true
     _bp_set "$_f" ro.logd.size 16K
     _bp_set "$_f" debug.sf.nobootanimation 1
     _bp_set "$_f" persist.sys.strictmode.disable true
-    _bp_set "$_f" dalvik.vm.heapstartsize 8m
+    _bp_set "$_f" dalvik.vm.heapstartsize 24m
     _bp_set "$_f" dalvik.vm.heapgrowthlimit 128m
     _bp_set "$_f" dalvik.vm.heapsize 192m
-    _bp_set "$_f" dalvik.vm.heapminfree 512k
-    _bp_set "$_f" dalvik.vm.heapmaxfree 2m
-    _bp_set "$_f" dalvik.vm.heaptargetutilization 0.75
+    _bp_set "$_f" dalvik.vm.heapminfree 6m
+    _bp_set "$_f" dalvik.vm.heapmaxfree 24m
+    _bp_set "$_f" dalvik.vm.heaptargetutilization 0.60
+    _bp_set "$_f" dalvik.vm.dex2oat-Xmx 128m
     _bp_set "$_f" dalvik.vm.dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.image-dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.usejit true
     _bp_set "$_f" dalvik.vm.usejitprofiles true
-    _bp_set "$_f" dalvik.vm.jitmaxsize "${JIT_MAX_SIZE:-6m}"
+    _bp_set "$_f" dalvik.vm.jitmaxsize "${JIT_MAX_SIZE:-8m}"
+    _bp_set "$_f" dalvik.vm.jit.codecachesize "${JIT_MAX_SIZE:-8m}"
     _bp_set "$_f" dalvik.vm.jitthreshold 1500
     _bp_set "$_f" pm.dexopt.first-boot verify-at-runtime
     _bp_set "$_f" pm.dexopt.boot verify-at-runtime
