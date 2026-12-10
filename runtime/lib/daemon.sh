@@ -73,7 +73,14 @@ do_exit() {
     mkdir "$W/exiting" 2>/dev/null || return 0
     exec 3>&- 2>/dev/null || true
     zd_load_conf
-    t "daemon: return to kindle requested (RETURN_MODE=$RETURN_MODE)"
+    # 角落误触 / 面板 / fallback 都会先落到这里；把已有 reason 打进主日志，没有则记 fifo
+    if [ -f "$W/exit.reason" ]; then
+        t "daemon: return to kindle ($(cat "$W/exit.reason" 2>/dev/null | tr '\n' ' ') RETURN_MODE=$RETURN_MODE)"
+    else
+        printf '%s source=cmd detail=exit\n' "$(date '+%F %T')" > "$W/exit.reason" 2>/dev/null || true
+        [ -d "$ZD/logs" ] && printf '%s source=cmd detail=exit\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
+        t "daemon: return to kindle requested (source=cmd RETURN_MODE=$RETURN_MODE)"
+    fi
 
     # 尚未开机完成时直接彻底停止，不冻结半截系统
     if [ ! -f "$W/booted" ]; then
@@ -116,7 +123,13 @@ do_exit() {
 }
 
 do_stop() {
-    t "daemon: full stop requested"
+    if [ -f "$W/exit.reason" ]; then
+        t "daemon: full stop ($(cat "$W/exit.reason" 2>/dev/null | tr '\n' ' '))"
+    else
+        printf '%s source=cmd detail=stop\n' "$(date '+%F %T')" > "$W/exit.reason" 2>/dev/null || true
+        [ -d "$ZD/logs" ] && printf '%s source=cmd detail=stop\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
+        t "daemon: full stop requested (source=cmd)"
+    fi
     exec 3>&- 2>/dev/null || true
     exec >>/tmp/zdroid-kpw4-stop.log 2>&1
     ZD="$ZD" sh "$ZD/runtime/zdroid-stop.sh" >/dev/null 2>&1
@@ -359,6 +372,8 @@ watchdog_loop() {
         fi
         [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || {
             t "watchdog: container init exited, running stop"
+            printf '%s source=watchdog detail=container-init-exited\n' "$(date '+%F %T')" > "$W/exit.reason" 2>/dev/null || true
+            [ -d "$ZD/logs" ] && printf '%s source=watchdog detail=container-init-exited\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
             do_stop
             break
         }

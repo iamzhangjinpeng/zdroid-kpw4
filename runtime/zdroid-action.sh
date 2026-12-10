@@ -84,8 +84,25 @@ hint() {
     return 0
 }
 
+# 回 Kindle / 彻底关闭 / 重启：即使 GESTURE_HINT=off 也强制亮一下提示，避免无反馈误触
+hint_force() {
+    badge 1200 "$POS" "$1" "$2"
+    return 0
+}
+
+exit_reason() { # source detail
+    _er="$W/exit.reason"
+    printf '%s source=%s detail=%s\n' "$(date '+%F %T')" "$1" "$2" > "$_er" 2>/dev/null || true
+    echo "[$(date +%T)] exit requested source=$1 detail=$2" >> "$AL"
+    # 持久化一份，方便 Diag / USB 事后对照（tmpfs 退出后会丢）
+    if [ -d "$ZD/logs" ]; then
+        printf '%s source=%s detail=%s\n' "$(date '+%F %T')" "$1" "$2" >> "$ZD/logs/exit.log" 2>/dev/null || true
+    fi
+}
+
 # 可靠返回 Kindle：命令监听 8 秒未响应时，拉起独立进程走 zdroid-start.sh --exit
 exit_send() {
+    exit_reason "${EXIT_SOURCE:-gesture}" "${EXIT_DETAIL:-kindle}"
     rm -f "$W/exit.ack"
     send_cmd exit
     (
@@ -98,6 +115,7 @@ exit_send() {
         _p=$(cat "$W/pid" 2>/dev/null)
         [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || exit 0
         echo "[$(date +%T)] exit fallback: zdroid-start.sh --exit" >> "$AL"
+        exit_reason fallback "zdroid-start.sh --exit"
         cd / && exec setsid sh "$ZD/runtime/zdroid-start.sh" --exit
     ) </dev/null >/dev/null 2>&1 &
 }
@@ -154,13 +172,15 @@ run_action() {
             hint invert "INVERT|夜间反色"
             send_cmd invert ;;
         kindle|return)
-            hint kindle "KINDLE|回 Kindle"
-            exit_send ;;
+            hint_force kindle "KINDLE|回 Kindle"
+            EXIT_SOURCE=${EXIT_SOURCE:-gesture} EXIT_DETAIL=${EXIT_DETAIL:-kindle} exit_send ;;
         stop)
-            hint power "STOP|彻底关闭"
+            hint_force power "STOP|彻底关闭"
+            exit_reason "${EXIT_SOURCE:-gesture}" "${EXIT_DETAIL:-stop}"
             send_cmd stop ;;
         restart)
-            hint restart "RESTART|重启容器"
+            hint_force restart "RESTART|重启容器"
+            exit_reason "${EXIT_SOURCE:-gesture}" "${EXIT_DETAIL:-restart}"
             send_cmd restart ;;
         frontlight)
             frontlight_toggle ;;
@@ -179,8 +199,9 @@ case "$1" in
     clear)  POS=t;  run_action clear ;;
     invert) POS=t;  run_action invert ;;
     light)  POS=l;  frontlight_step "$2" ;;
-    tl)     POS=tl; run_action "${G_TL:-none}" ;;
-    tr)     POS=tr; run_action "${G_TR:-clear}" ;;
-    bl)     POS=bl; run_action "${G_BL:-kindle}" ;;
-    br)     POS=br; run_action "${G_BR:-stop}" ;;
+    tl)     POS=tl; EXIT_SOURCE=corner EXIT_DETAIL=tl run_action "${G_TL:-none}" ;;
+    tr)     POS=tr; EXIT_SOURCE=corner EXIT_DETAIL=tr run_action "${G_TR:-clear}" ;;
+    # 默认 G_BL/G_BR=none；旧配置若仍绑 kindle/stop，会带上 corner 来源写入 exit.log
+    bl)     POS=bl; EXIT_SOURCE=corner EXIT_DETAIL=bl run_action "${G_BL:-none}" ;;
+    br)     POS=br; EXIT_SOURCE=corner EXIT_DETAIL=br run_action "${G_BR:-none}" ;;
 esac
