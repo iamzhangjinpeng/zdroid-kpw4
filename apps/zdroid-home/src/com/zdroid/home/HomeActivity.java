@@ -71,6 +71,7 @@ public class HomeActivity extends Activity {
     private GridLayout mGrid;
     private Dialog mUninstallDialog;
     private boolean mUninstalling = false;
+    private boolean mLaunching = false;
     private String mDefaultCountText = "ZDroid KPW4";
     private String mLastShelfSig = null;
     private Runnable mResetCountRunnable;
@@ -110,7 +111,13 @@ public class HomeActivity extends Activity {
         HostBridge.writeForegroundPkg("com.zdroid.home");
         updateClock();
         refreshStatus();
-        populateShelf(false);
+        boolean reopen = mLaunching;
+        mLaunching = false;
+        if (reopen && mCountView != null && !mUninstalling) {
+            mCountView.setText(mDefaultCountText);
+            mCountView.invalidate();
+        }
+        populateShelf(reopen);
     }
 
     @Override
@@ -386,9 +393,24 @@ public class HomeActivity extends Activity {
             card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (!mUninstalling) {
-                        launchApp(pkg, cls);
-                    }
+                    if (mUninstalling || mLaunching) return;
+                    mLaunching = true;
+                    showOpening(v, appLabel);
+                    // 先让墨水屏画出「正在打开」，再启动。立刻 startActivity 会把这一帧盖掉。
+                    mHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (!launchApp(pkg, cls)) {
+                                mLaunching = false;
+                                if (mCountView != null) {
+                                    mCountView.setText("无法打开「" + appLabel + "」");
+                                    mCountView.invalidate();
+                                }
+                                populateShelf(true);
+                            }
+                        }
+                    }, 320L);
                 }
             });
             if (isUserApp) {
@@ -486,6 +508,53 @@ public class HomeActivity extends Activity {
         card.addView(sub);
 
         return card;
+    }
+
+    /** 点中的书封立刻反色，副标题改为「正在打开」。 */
+    private void showOpening(View card, String label) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.BLACK);
+        bg.setCornerRadius(dp(6));
+        card.setBackground(bg);
+        if (card instanceof ViewGroup) {
+            tintOpening((ViewGroup) card);
+        }
+        card.invalidate();
+        if (mCountView != null) {
+            mCountView.setText("正在打开「" + label + "」…");
+            mCountView.invalidate();
+        }
+    }
+
+    private void tintOpening(ViewGroup group) {
+        ColorMatrix cm = new ColorMatrix();
+        cm.setSaturation(0f);
+        float[] inv = new float[] {
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+        };
+        cm.postConcat(new ColorMatrix(inv));
+        ColorMatrixColorFilter whiteIcon = new ColorMatrixColorFilter(cm);
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof ImageView) {
+                ((ImageView) child).setColorFilter(whiteIcon);
+            } else if (child instanceof TextView) {
+                TextView tv = (TextView) child;
+                CharSequence text = tv.getText();
+                if ("点击开始阅读".contentEquals(text) || "点击打开".contentEquals(text)) {
+                    tv.setText("正在打开");
+                    tv.setTypeface(Typeface.DEFAULT_BOLD);
+                }
+                tv.setTextColor(Color.WHITE);
+            } else if (child instanceof ViewGroup) {
+                tintOpening((ViewGroup) child);
+            } else {
+                child.setBackgroundColor(Color.WHITE);
+            }
+        }
     }
 
     private void dismissUninstallDialog() {
@@ -630,7 +699,7 @@ public class HomeActivity extends Activity {
         });
     }
 
-    private void launchApp(String pkg, String cls) {
+    private boolean launchApp(String pkg, String cls) {
         try {
             Intent i = new Intent(Intent.ACTION_MAIN);
             i.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -641,6 +710,7 @@ public class HomeActivity extends Activity {
             startActivity(i);
             overridePendingTransition(0, 0);
             HostBridge.writeForegroundPkg(pkg);
+            return true;
         } catch (Throwable ignored) {
             try {
                 Intent fallback = getPackageManager().getLaunchIntentForPackage(pkg);
@@ -651,10 +721,12 @@ public class HomeActivity extends Activity {
                     startActivity(fallback);
                     overridePendingTransition(0, 0);
                     HostBridge.writeForegroundPkg(pkg);
+                    return true;
                 }
             } catch (Throwable ignored2) {
             }
         }
+        return false;
     }
 
     private void updateClock() {

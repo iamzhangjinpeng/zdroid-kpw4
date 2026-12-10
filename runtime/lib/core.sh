@@ -314,6 +314,8 @@ vdloop_attach() { # img
 
 vdloop_mount() { # img dir opts_turbo opts_safe
     [ "$1" = "$SYSTEM_IMG" ] || return 1
+    # 诊断在 Kindle 界面还开着时挂系统盘：禁止 Mode 2 直通同一块 eMMC，改走下面的普通 loop
+    [ "${ZD_VDLOOP_SKIP:-0}" = 1 ] && return 1
     [ "$(vdloop_want)" = 1 ] || return 1
 
     # 连续 2 次以 vdloop 启动均未到达 sys.boot_completed=1：自动熔断关闭并退回标准 loop
@@ -471,6 +473,13 @@ storage_umount() {
         _di=$((_di + 1))
         usleep 200000 2>/dev/null || sleep 1
     done
+    # Mode 2 绕过了 vfat 页缓存。卸掉之后把缓存丢掉，避免 Kindle 框架读到系统盘文件的旧页。
+    case "$_dev" in
+        /dev/loopd*)
+            sync 2>/dev/null || true
+            echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+            t "storage: dropped page cache after vdloop detach" ;;
+    esac
 }
 
 # 容器进程识别（KPW4 hostns 无 PID 命名空间，按 rootfs 设备号:inode 精确识别）

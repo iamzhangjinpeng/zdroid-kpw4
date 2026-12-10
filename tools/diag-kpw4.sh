@@ -118,7 +118,13 @@ trap 'diag_cleanup; exit 143' TERM HUP
 trap diag_cleanup EXIT
 
 if ! grep -q " $SYS " /proc/mounts 2>/dev/null && [ -f /mnt/base-us/zdroid-kpw4-sys.img ]; then
-    command -v storage_mount >/dev/null 2>&1 && storage_mount >/dev/null 2>&1 && _diag_mnt=1 || true
+    # Kindle 界面还在用这块 eMMC。vdloop Mode 2 会绕过 vfat 直写分区，曾把 cvm 打崩并白屏。
+    ZD_VDLOOP_SKIP=1
+    export ZD_VDLOOP_SKIP
+    if command -v storage_mount >/dev/null 2>&1 && storage_mount >/dev/null 2>&1; then
+        _diag_mnt=1
+        command -v t >/dev/null 2>&1 && t "diag: temporary mount via standard loop (vdloop skipped, Kindle UI is up)"
+    fi
 fi
 
 {

@@ -47,6 +47,51 @@ fw_running() {
 
 framework_paused() { [ -f "$FWD/paused" ]; }
 
+# 书库进程收到 SIGTERM 后会自己退出；main() 返回以后的 C++ 析构在部分固件上会段错误，
+# stackdumpd 接着写几百 MB 的 core（屏幕上的 Collecting debug info），进程要等写完才退出。
+# 看到 main() returns 就 SIGKILL，并删掉崩溃标记，让恢复逻辑当成正常退出。日志里没有这一行则最多等 10 秒。
+fw_stop_kpp() {
+    _kp=$(pidof KPPMainApp 2>/dev/null | awk '{print $1}')
+    _ff=$(sed -n 's/^env KPPMAINAPP_FLAG_FILE=//p' /etc/upstart/kppmainapp.conf 2>/dev/null | head -n 1)
+    ( stop kppmainapp >/dev/null 2>&1 ) &
+    _sp=$!
+    _i=0
+    _how=exit
+    while kill -0 "$_sp" 2>/dev/null && [ "$_i" -lt 200 ]; do
+        if [ "$_how" = exit ] && [ -n "$_kp" ] && kill -0 "$_kp" 2>/dev/null \
+           && tail -n 40 /var/log/messages 2>/dev/null | grep -q "\[$_kp\].*main() returns"; then
+            [ -n "$_ff" ] && rm -f "$_ff" 2>/dev/null || true
+            kill -9 "$_kp" 2>/dev/null && _how="killed after main() returned"
+        fi
+        usleep 50000 2>/dev/null || true
+        _i=$((_i + 1))
+    done
+    # 10 秒内没看到 main() returns 也不能坐等：stop 会卡在崩溃析构里，直到 core 写完。
+    if kill -0 "$_sp" 2>/dev/null; then
+        [ -n "$_kp" ] && kill -9 "$_kp" 2>/dev/null || true
+        kill "$_sp" 2>/dev/null || true
+        _how="killed after 10s"
+    fi
+    t "fw: library app stopped ($((_i * 50)) ms, $_how)"
+}
+
+# 框架冷启动期间 upstart 可能自己把 stackdumpd 拉起来。拉起来就再停掉，并清重启计数，
+# 避免它写 core，也避免连续 stop 超过 5 次触发 Kindle 整机重启。只记第一次。
+fw_hold_stackdumpd() {
+    [ "$_mode" = stop ] || [ "$_mode" = stopfail ] || return 0
+    _sd_up=0
+    initctl status stackdumpd 2>/dev/null | grep -q 'start/' && _sd_up=1
+    pidof stackdumpd >/dev/null 2>&1 && _sd_up=1
+    [ "$_sd_up" = 1 ] || return 0
+    if [ ! -f "$FWD/stackdumpd.held" ]; then
+        t "fw: stackdumpd came up on its own during framework restart; holding it until the shelf is back"
+        : > "$FWD/stackdumpd.held" 2>/dev/null || true
+    fi
+    zd_timeout 5 stop stackdumpd >/dev/null 2>&1 || true
+    killall stackdumpd 2>/dev/null || true
+    rm -f /var/run/upstart/stackdumpd.restarts /var/local/upstart/stackdumpd.restarts 2>/dev/null || true
+}
+
 framework_stop() {
     mkdir -p "$FWD" "$SYS" || return 1
     pm_pending_guard
@@ -82,10 +127,17 @@ framework_stop() {
     [ "$_mode" = stop ] && [ -f /etc/upstart/kppmainapp.conf ] && _svcs="$_svcs kppmainapp"
     [ "$_mode" = stop ] && _svcs="$_svcs framework"
 
-    # stop 模式下先停 KPPMainApp 再关 pillow/awesome，防止它卡在退出析构
+    # 先停崩溃收集，再停书库。顺序反了的话，书库退出段错误时 stackdumpd 会写 cvm_*.core / KPP 转储。
+    if grep -qx stackdumpd "$FWD/running0" 2>/dev/null || pidof stackdumpd >/dev/null 2>&1; then
+        grep -qx stackdumpd "$FWD/stopped" 2>/dev/null || echo stackdumpd >> "$FWD/stopped"
+        zd_timeout 5 stop stackdumpd >/dev/null 2>&1 || true
+        killall stackdumpd 2>/dev/null || true
+    fi
+
+    # stop 模式下先停 KPPMainApp 再关 pillow/awesome。pillow 已关或 awesome 已冻时，书库退出会卡住并被当成崩溃。
     if [ "$_mode" = stop ] && grep -qx kppmainapp "$FWD/running0" 2>/dev/null; then
         echo kppmainapp >> "$FWD/stopped"
-        zd_timeout 10 stop kppmainapp >/dev/null 2>&1 || true
+        fw_stop_kpp
     fi
 
     lipc-set-prop com.lab126.pillow disableEnablePillow disable 2>/dev/null || true
@@ -225,12 +277,14 @@ framework_start() {
         (
             grep -qx framework "$FWD/stopped" 2>/dev/null && start framework >/dev/null 2>&1 || true
             for _s in $(cat "$FWD/stopped" 2>/dev/null); do
-                case "$_s" in framework|kppmainapp) continue ;; esac
+                # stackdumpd 等书库起来再开，避免框架冷启动中途崩溃时立刻写几百 MB 的 core
+                case "$_s" in framework|kppmainapp|stackdumpd) continue ;; esac
                 zd_timeout 15 start "$_s" >/dev/null 2>&1 || true
             done
         ) </dev/null >/dev/null 2>&1 &
         _i=0
         while [ "$_i" -lt 180 ]; do
+            fw_hold_stackdumpd
             if lipc-get-prop com.lab126.amazonRegistrationService isRegistered >/dev/null 2>&1 \
                && ! initctl status framework_setup 2>/dev/null | grep -q 'start/'; then
                 break
@@ -243,6 +297,7 @@ framework_start() {
         # 恢复随 framework 一起停掉的依赖任务
         _now=" $(fw_running | tr '\n' ' ') "
         for _s in $(cat "$FWD/running0" 2>/dev/null); do
+            case "$_s" in stackdumpd) continue ;; esac
             case "$_now" in *" $_s "*) continue ;; esac
             rm -f "/var/run/upstart/$_s.restarts" "/var/local/upstart/$_s.restarts" 2>/dev/null || true
             echo "$_s" >> "$FWD/restored"
@@ -262,6 +317,7 @@ framework_start() {
     _ki=0
     if [ -f /etc/upstart/kppmainapp.conf ]; then
         while [ "$_ki" -lt "$_kmax" ]; do
+            fw_hold_stackdumpd
             lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go && break
             sleep 2; _ki=$((_ki + 1))
         done
@@ -274,6 +330,7 @@ framework_start() {
         # 切回 KPP 书架并核验 activeApp，最多重试 3 次（防止刚 probe 通时首条指令被丢弃）
         _kt=0
         while [ "$_kt" -lt 3 ]; do
+            fw_hold_stackdumpd
             lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
             sleep 2
             _act=$(lipc-get-prop -s com.lab126.appmgrd activeApp 2>/dev/null || true)
@@ -288,6 +345,7 @@ framework_start() {
         DISPLAY=:0 xrefresh 2>/dev/null || true
     else
         while [ "$_ki" -lt "$_kmax" ]; do
+            fw_hold_stackdumpd
             [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && break
             sleep 2; _ki=$((_ki + 1))
         done
@@ -297,6 +355,9 @@ framework_start() {
         DISPLAY=:0 xrefresh 2>/dev/null || true
     fi
 
+    if grep -qx stackdumpd "$FWD/stopped" 2>/dev/null; then
+        zd_timeout 10 start stackdumpd >/dev/null 2>&1 || true
+    fi
     [ -f "$FWD/core_pattern" ] && cat "$FWD/core_pattern" > /proc/sys/kernel/core_pattern 2>/dev/null || true
     rm -rf "$FWD"
     t "fw: kindle ui resumed (mode=$_mode)"
