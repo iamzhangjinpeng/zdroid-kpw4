@@ -4,11 +4,11 @@
 # --- 1. 状态写入（仅在面板请求时按需执行，平时零轮询）---
 # 注意：KPW4 的 max77796-battery/uevent 超过 28 行，严禁写入 change（会导致原生 powerd 堆越界 SIGABRT）
 status_write() {
-    _p=com.lab126.powerd
-    _bat=$(lipc-get-prop "$_p" battLevel 2>/dev/null)
-    _chg=$(lipc-get-prop "$_p" isCharging 2>/dev/null)
-    _fl=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
-    _flmax=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null)
+    _svc=com.lab126.powerd
+    _bat=$(lipc-get-prop "$_svc" battLevel 2>/dev/null)
+    _chg=$(lipc-get-prop "$_svc" isCharging 2>/dev/null)
+    _fl=$(lipc-get-prop "$_svc" flIntensity 2>/dev/null)
+    _flmax=$(lipc-get-prop "$_svc" flMaxIntensity 2>/dev/null)
     _wifi=$(wifi_state)
     _wname=
     [ "$_wifi" = 1 ] && _wname=$(wifi_ssid)
@@ -359,7 +359,8 @@ watchdog_loop() {
         else
             sleep "${WD_INTERVAL:-60}"
         fi
-        # 每轮从文件重读。host_oom_protect 以前把进程号写进同一个变量，第 4 分钟变成空，第 5 分钟误判 init 已退出。
+        # 每轮从文件重读 init pid，避免同壳函数（如 host_oom_protect）污染缓存变量。
+        # 默认 WD_INTERVAL=60 且 tick%3==1 时，旧 bug 约在第 2 分钟误判并 stop。
         _init_pid=$(cat "$W/pid" 2>/dev/null)
         [ -n "$_init_pid" ] && kill -0 "$_init_pid" 2>/dev/null || {
             t "watchdog: container init exited, running stop"
@@ -379,7 +380,12 @@ watchdog_loop() {
         alive "$W/cmd.pid" || { cmd_listen & echo $! > "$W/cmd.pid"; }
         alive "$W/epd.pid" || { t "watchdog: epd died, restarting"; display_start; epd_send REDRAW || true; }
         alive "$W/sleep.pid" || { sleep_watch & echo $! > "$W/sleep.pid"; }
-        alive "$W/dedup.pid" || kpw4_dedup_start
+        # Mode 2 写 dedup.dio_skip 且不建 dedup.pid：平时跳过，每 5 tick 再确认仍为 direct I/O
+        if ! alive "$W/dedup.pid"; then
+            if [ ! -f "$W/dedup.dio_skip" ] || [ $((_tick % 5)) -eq 0 ]; then
+                kpw4_dedup_start
+            fi
+        fi
         if [ -x "$ZD/bin/vdmemd" ] && [ -f "$W/vdmemd.pid" ] && ! alive "$W/vdmemd.pid" && [ ! -f "$W/restarting" ]; then
             # 兜底解冻任何被 vdmemd SIGSTOP 的残留 T 态容器进程，再按上限重启 vdmemd
             for _cp in $(container_pids); do

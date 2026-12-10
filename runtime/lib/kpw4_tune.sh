@@ -512,9 +512,10 @@ RC
 # --- 6. 用户态 lmkd 阈值下发（4.1.15 无内核 LMK，用 vdlmk 覆盖大屏手机默认表）---
 kpw4_lmkd_tune() {
     [ -x "$ZD/bin/vdlmk" ] || return 0
-    _p=$(cat "$W/pid" 2>/dev/null)
-    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || return 0
-    _sock="/proc/$_p/root/dev/socket/lmkd"
+    # 专用名：本函数由 watchdog 同壳调用，勿复用短名 _p
+    _init_pid=$(cat "$W/pid" 2>/dev/null)
+    [ -n "$_init_pid" ] && kill -0 "$_init_pid" 2>/dev/null || return 0
+    _sock="/proc/$_init_pid/root/dev/socket/lmkd"
     _i=0
     while [ ! -S "$_sock" ] && [ "$_i" -lt 20 ]; do sleep 1; _i=$((_i + 1)); done
     [ -S "$_sock" ] || return 0
