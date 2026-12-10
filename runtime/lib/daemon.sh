@@ -80,10 +80,23 @@ exit_note() { # source detail
 # 容器 init 已死时尽快抓现场（随后 do_stop 会清掉 tmpfs）
 watchdog_dump_death() {
     _wd="$ZD/logs/watchdog-death.log"
+    # 先在当前 shell 判定是否 vdloop（重定向子 shell 里赋值会丢）
+    _had_vd=0
+    for _b in /sys/block/loopd*/loop/backing_file; do
+        [ -e "$_b" ] || continue
+        case "$(cat "$_b" 2>/dev/null || true)" in *zdroid-kpw4-sys.img) _had_vd=1; break ;; esac
+    done
+    if [ "$_had_vd" != 1 ] && awk -v s="$SYS" '$2 == s && $1 ~ /\/loopd/ { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+        _had_vd=1
+    fi
+    if [ "$_had_vd" != 1 ] && grep -q 'vdloop: mounted' "$ZD/logs/start.log" 2>/dev/null; then
+        _had_vd=1
+    fi
     {
         echo "==== $(date '+%F %T') container init gone ===="
         echo "pid_file=$(cat "$W/pid" 2>/dev/null)"
         echo "booted=$([ -f "$W/booted" ] && echo 1 || echo 0) frozen=$([ -f "$W/frozen" ] && echo 1 || echo 0) saver=$([ -f "$W/saver_frozen" ] && echo 1 || echo 0)"
+        echo "had_vdloop=$_had_vd"
         echo "--- mounts ---"
         awk -v s="$SYS" '$2 == s || index($2, s "/") == 1 || $2 == "/mnt/base-us" {print}' /proc/mounts 2>/dev/null || true
         echo "--- loop / loopd ---"
@@ -99,7 +112,15 @@ watchdog_dump_death() {
         echo "--- last start.log ---"
         tail -n 40 "$ZD/logs/start.log" 2>/dev/null || true
     } > "$_wd" 2>/dev/null || true
-    t "watchdog: wrote death dump to $_wd"
+    t "watchdog: wrote death dump to $_wd (had_vdloop=$_had_vd)"
+    # 阅读中途挂掉且当时走 vdloop：自动熔断，下次冷启动改普通 loop
+    if [ "$_had_vd" = 1 ]; then
+        mkdir -p "$ZD/state" 2>/dev/null || true
+        echo 0 > "$ZD/state/loop-kmod" 2>/dev/null || true
+        rm -f "$ZD/state/loop-kmod.pending" 2>/dev/null || true
+        printf '%s mid-session death on vdloop -> state/loop-kmod=0\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
+        t "watchdog: mid-session death on vdloop, auto-disabled (state/loop-kmod=0)"
+    fi
 }
 
 do_exit() {
