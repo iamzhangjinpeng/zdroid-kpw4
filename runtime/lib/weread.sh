@@ -249,8 +249,8 @@ weread_after_boot() {
 
     # 等待 Android 启动完成（最多 10 分钟）
     while :; do
-        _p=$(cat "$W/pid" 2>/dev/null)
-        [ -n "$_p" ] && [ "$_p" = "$_p0" ] && kill -0 "$_p" 2>/dev/null || return 0
+        _init_pid=$(cat "$W/pid" 2>/dev/null)
+        [ -n "$_init_pid" ] && [ "$_init_pid" = "$_p0" ] && kill -0 "$_init_pid" 2>/dev/null || return 0
         [ "$(adb_sh_t 10 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" = 1 ] && break
         _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
         [ $((_now - _t0)) -ge 600 ] && { t "after_boot: timeout waiting for boot_completed"; kpw4_cpu_restore; return 0; }
@@ -449,8 +449,8 @@ weread_after_boot() {
         _si=0
         while [ "$_si" -lt 9 ]; do
             sleep 5
-            _p=$(cat "$W/pid" 2>/dev/null)
-            [ -n "$_p" ] && [ "$_p" = "$_p0" ] && kill -0 "$_p" 2>/dev/null || return 0
+            _init_pid=$(cat "$W/pid" 2>/dev/null)
+            [ -n "$_init_pid" ] && [ "$_init_pid" = "$_p0" ] && kill -0 "$_init_pid" 2>/dev/null || return 0
             _si=$((_si + 1))
         done
         if [ ! -f "$W/frozen" ]; then
