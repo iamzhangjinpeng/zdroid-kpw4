@@ -510,14 +510,15 @@ public class HomeActivity extends Activity {
         return card;
     }
 
-    /** 点中的书封立刻反色，副标题改为「正在打开」。 */
+    /** 点中的书封加粗黑框，副标题改为「正在打开」。保持白底，避免整卡涂黑。 */
     private void showOpening(View card, String label) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.BLACK);
+        bg.setColor(Color.WHITE);
         bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(3), Color.BLACK);
         card.setBackground(bg);
         if (card instanceof ViewGroup) {
-            tintOpening((ViewGroup) card);
+            markOpening((ViewGroup) card);
         }
         card.invalidate();
         if (mCountView != null) {
@@ -526,33 +527,19 @@ public class HomeActivity extends Activity {
         }
     }
 
-    private void tintOpening(ViewGroup group) {
-        ColorMatrix cm = new ColorMatrix();
-        cm.setSaturation(0f);
-        float[] inv = new float[] {
-                -1f, 0f, 0f, 0f, 255f,
-                0f, -1f, 0f, 0f, 255f,
-                0f, 0f, -1f, 0f, 255f,
-                0f, 0f, 0f, 1f, 0f
-        };
-        cm.postConcat(new ColorMatrix(inv));
-        ColorMatrixColorFilter whiteIcon = new ColorMatrixColorFilter(cm);
+    private void markOpening(ViewGroup group) {
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
-            if (child instanceof ImageView) {
-                ((ImageView) child).setColorFilter(whiteIcon);
-            } else if (child instanceof TextView) {
+            if (child instanceof TextView) {
                 TextView tv = (TextView) child;
                 CharSequence text = tv.getText();
                 if ("点击开始阅读".contentEquals(text) || "点击打开".contentEquals(text)) {
                     tv.setText("正在打开");
+                    tv.setTextColor(Color.BLACK);
                     tv.setTypeface(Typeface.DEFAULT_BOLD);
                 }
-                tv.setTextColor(Color.WHITE);
             } else if (child instanceof ViewGroup) {
-                tintOpening((ViewGroup) child);
-            } else {
-                child.setBackgroundColor(Color.WHITE);
+                markOpening((ViewGroup) child);
             }
         }
     }
