@@ -161,11 +161,11 @@ alive() {
 }
 
 # 读写容器内命令：KPW4 4.1.15 使用 unshare -m (hostns/chroot 模式)
-# 勿用短名 _p：ash 无 local，会污染同壳长循环（如 watchdog）里缓存的 pid。
+# 只用 _zd_pid。ash 没有 local，不能写看门狗的 _wd_pid，也不能用短名 _p。
 zd_in() {
-    _init_pid=$(cat "$W/pid" 2>/dev/null)
-    [ -n "$_init_pid" ] && kill -0 "$_init_pid" 2>/dev/null || return 1
-    echo "chroot /proc/$_init_pid/root"
+    _zd_pid=$(cat "$W/pid" 2>/dev/null)
+    [ -n "$_zd_pid" ] && kill -0 "$_zd_pid" 2>/dev/null || return 1
+    echo "chroot /proc/$_zd_pid/root"
 }
 
 adb_sh_t() { # sec cmd

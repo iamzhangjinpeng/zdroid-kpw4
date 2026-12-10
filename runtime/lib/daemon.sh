@@ -189,6 +189,7 @@ vdmemd_start() {
 }
 
 host_oom_protect() {
+    # 必须用 _hp。以前写进 _p，和看门狗的 init 进程号是同一个变量。
     for _n in cmd watchdog sleep input epd vdkaf shutw vdmemd dedup; do
         _hp=$(cat "$W/$_n.pid" 2>/dev/null)
         [ -n "$_hp" ] && [ -w "/proc/$_hp/oom_score_adj" ] && echo -800 > "/proc/$_hp/oom_score_adj" 2>/dev/null || true
@@ -359,10 +360,12 @@ watchdog_loop() {
         else
             sleep "${WD_INTERVAL:-60}"
         fi
-        # 每轮从文件重读 init pid，避免同壳函数（如 host_oom_protect）污染缓存变量。
-        # 默认 WD_INTERVAL=60 且 tick%3==1 时，旧 bug 约在第 2 分钟误判并 stop。
-        _init_pid=$(cat "$W/pid" 2>/dev/null)
-        [ -n "$_init_pid" ] && kill -0 "$_init_pid" 2>/dev/null || {
+        # 每轮从文件重读，只放进 _wd_pid。ash 没有 local，同壳函数写过的变量会留下来。
+        # 旧 bug 把进程号放在 _p 里。host_oom_protect 每 3 轮用它扫守护进程，Mode 2 没有 dedup.pid，扫完变成空。
+        # 第 1 轮末尾 lmk 调优又从文件读回，所以没有马上停；第 4 轮（约 4 分钟）再次扫空，第 5 轮（约 5 分钟）误判 init 已退出。
+        # 其它函数不要给 _wd_pid 赋值。
+        _wd_pid=$(cat "$W/pid" 2>/dev/null)
+        [ -n "$_wd_pid" ] && kill -0 "$_wd_pid" 2>/dev/null || {
             t "watchdog: container init exited, running stop"
             do_stop
             break
