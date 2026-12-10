@@ -297,6 +297,7 @@ display_start || {
 }
 input_start || true
 container_start
+vdloop_arm_boot
 start_helpers
 
 # 后台完成 boot_completed 后初始化与微信读书拉起

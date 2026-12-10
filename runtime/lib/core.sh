@@ -337,10 +337,6 @@ vdloop_mount() { # img dir opts_turbo opts_safe
     for _vm_o in "$3" "$4" ""; do
         if { [ -n "$_vm_o" ] && mount -t ext4 -o "$_vm_o" "$_vm_d" "$2" 2>/dev/null; } \
            || { [ -z "$_vm_o" ] && mount -t ext4 "$_vm_d" "$2" 2>/dev/null; }; then
-            if [ "${ZD_VDLOOP_TRACK:-0}" = 1 ]; then
-                mkdir -p "$ZD/state" 2>/dev/null || true
-                echo $((_vm_p + 1)) > "$ZD/state/loop-kmod.pending" 2>/dev/null || true
-            fi
             _vm_mode=$(cat "$_vm_s/loop/vd_mode" 2>/dev/null || echo "?")
             _vm_ext=$(cut -d' ' -f1 "$_vm_s/loop/vd_extents" 2>/dev/null || echo "?")
             _vd_log "mounted $2 via ${_vm_d##*/} (mode ${_vm_mode}, ${_vm_ext} extents, opts=${_vm_o:-default})"
@@ -351,6 +347,24 @@ vdloop_mount() { # img dir opts_turbo opts_safe
     losetup -d "$_vm_d" 2>/dev/null || true
     _vd_log "mount of $1 via $_vm_d failed, falling back to standard loop"
     return 1
+}
+
+# 只在冷启动真正拉起容器后记一次。挂载失败、诊断、安装、容器已在跑都不计数。
+# 进到 sys.boot_completed 后由 weread_after_boot 清掉；连续两次没清掉，下次 vdloop_mount 自动关。
+vdloop_arm_boot() {
+    [ "${ZD_VDLOOP_TRACK:-0}" = 1 ] || return 0
+    _ab_dev=$(awk -v m="$SYS" '$2 == m {print $1}' /proc/mounts | tail -n 1)
+    case "$_ab_dev" in
+        /dev/loopd*) ;;
+        *) return 0 ;;
+    esac
+    _ab_p=0
+    if [ -r "$ZD/state/loop-kmod.pending" ]; then
+        _ab_p=$(tr -cd '0-9' < "$ZD/state/loop-kmod.pending" 2>/dev/null || true)
+        _ab_p=${_ab_p:-0}
+    fi
+    mkdir -p "$ZD/state" 2>/dev/null || true
+    echo $((_ab_p + 1)) > "$ZD/state/loop-kmod.pending" 2>/dev/null || true
 }
 
 img_loops() {
