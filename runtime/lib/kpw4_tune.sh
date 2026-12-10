@@ -359,23 +359,25 @@ kpw4_android_props() {
             && chmod 600 "$SYS/data/property/persist.sys.timezone" 2>/dev/null || true
     fi
 
-    # 512 MB + 单核 A9 ART / JIT / 堆参数
+    # 512 MB + 单核 A9 ART / JIT / 堆参数（对齐上游 VeraDroid Mini 0.4.60 单核 PW4 实测 GC 余量，避免翻页连环 GC 卡死数秒）
     _bp_set "$_f" ro.vd.mini 1
     _bp_set "$_f" ro.config.low_ram true
     _bp_set "$_f" ro.logd.size 16K
     _bp_set "$_f" debug.sf.nobootanimation 1
     _bp_set "$_f" persist.sys.strictmode.disable true
-    _bp_set "$_f" dalvik.vm.heapstartsize 8m
+    _bp_set "$_f" dalvik.vm.heapstartsize 24m
     _bp_set "$_f" dalvik.vm.heapgrowthlimit 128m
     _bp_set "$_f" dalvik.vm.heapsize 192m
-    _bp_set "$_f" dalvik.vm.heapminfree 512k
-    _bp_set "$_f" dalvik.vm.heapmaxfree 2m
-    _bp_set "$_f" dalvik.vm.heaptargetutilization 0.75
+    _bp_set "$_f" dalvik.vm.heapminfree 6m
+    _bp_set "$_f" dalvik.vm.heapmaxfree 24m
+    _bp_set "$_f" dalvik.vm.heaptargetutilization 0.60
+    _bp_set "$_f" dalvik.vm.dex2oat-Xmx 128m
     _bp_set "$_f" dalvik.vm.dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.image-dex2oat-threads 1
     _bp_set "$_f" dalvik.vm.usejit true
     _bp_set "$_f" dalvik.vm.usejitprofiles true
-    _bp_set "$_f" dalvik.vm.jitmaxsize "${JIT_MAX_SIZE:-6m}"
+    _bp_set "$_f" dalvik.vm.jitmaxsize "${JIT_MAX_SIZE:-8m}"
+    _bp_set "$_f" dalvik.vm.jit.codecachesize "${JIT_MAX_SIZE:-8m}"
     _bp_set "$_f" dalvik.vm.jitthreshold 1500
     _bp_set "$_f" pm.dexopt.first-boot verify-at-runtime
     _bp_set "$_f" pm.dexopt.boot verify-at-runtime

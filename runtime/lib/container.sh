@@ -139,8 +139,10 @@ display_start() {
         --scroll-style "${KFB_SCROLLSTYLE:-1}" \
         --scroll-a2 "${KFB_SCROLLWFM:-0}" \
         $_rot >>"$W/epd.log" 2>&1 &
-    echo $! > "$W/epd.pid"
-    renice -n -8 "$!" >/dev/null 2>&1 || true
+    _epd_pid=$!
+    echo "$_epd_pid" > "$W/epd.pid"
+    # 兼容 BusyBox/util-linux renice 语法，提高显示桥优先级避免单核上被微信读书 GC/重绘饿死
+    renice -n -10 -p "$_epd_pid" >/dev/null 2>&1 || renice -10 "$_epd_pid" >/dev/null 2>&1 || true
     echo "${KFB_ROTATE:-0}" > "$W/rotate"
     usleep 400000 2>/dev/null || sleep 1
     if ! alive "$W/epd.pid"; then

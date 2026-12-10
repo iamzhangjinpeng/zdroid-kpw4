@@ -24,7 +24,7 @@ status_write() {
         echo "wifi=${_wifi:-0}"
         echo "invert=${KFB_INVERT:-0}"
         echo "directboot=0"
-        echo "minibuild=kpw4-1.1.2"
+        echo "minibuild=kpw4-1.1.3"
         echo "memfree_mb=${_mem:-0}"
         echo "memavail_mb=${_mem:-0}"
         echo "diskfree_mb=${_disk:-0}"
@@ -174,12 +174,12 @@ vdmemd_start() {
     [ -x "$ZD/bin/vdmemd" ] && ! alive "$W/vdmemd.pid" || return 0
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     _ex="${_pkg},com.zdroid.home"
-    # VDMEMD_COMPACT=0 时绝不传 --touch-ts（即便空字符串也可能被二进制当成启用 3 分钟 compact）
-    _vd_extra=
-    [ "${VDMEMD_COMPACT:-0}" = 1 ] && _vd_extra="--touch-ts $X/touch_ts"
+    # vdmemd.c L164 默认指向 /dev/shm/veradroid/kfb/touch_ts；L434 对空串直接 return 0，显式传空串避免 2s 轮询与误开 compact
+    _tts=""
+    [ "${VDMEMD_COMPACT:-0}" = 1 ] && _tts="$X/touch_ts"
     ( cd / && exec env VDMEMD_FREEZE=1 VDMEMD_PARASITE=1 \
         VDMEMD_EXCLUDE="$_ex" IDLE_FREEZE_EXCLUDE="$_ex" \
-        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" $_vd_extra ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
+        "$ZD/bin/vdmemd" -w "$W" -x "$X" -i "${VDMEMD_INTERVAL_MS:-1000}" --touch-ts "$_tts" ) </dev/null >>"$W/vdmemd.log" 2>&1 3>&- &
     echo $! > "$W/vdmemd.pid"
 }
 
