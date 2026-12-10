@@ -3,6 +3,7 @@
 #
 # Sources:
 #   - assets/bin/*  : veradroid-mini-legacy-0.1.0.tar.gz (build 0.4.32, 2026-12-07)
+#   - assets/bin/vdminipanel : upstream veradroid-mini-boot.tgz build 0.4.61 (2026-12-10; WeRead cover #117 wrong-book fix)
 #   - assets/kmod/* : veradroid-mini-legacy-0.1.0.tar.gz (KPW4 4.1.15-lab126 sets only: pw4-5151/5161001/5171003/5181 + extra zram.ko)
 #   - assets/rootfs/kpw4-rootfs.tar.gz : VeraDroid-Offline-Legacy.zip -> veradroid-legacy-0.9.5.tar.gz (Cortex-A9 512MB ext4, ro.vd.oec=2)
 
@@ -16,7 +17,7 @@ e74268b72535db261a41444925b3c055352f1192085e588918f6fa941ca8836e  bin/libvdshim.
 8ab0ffbfc2b731485715b8a317a2d0c91a4f331d7ba2ac6a0901e4005ba4b02d  bin/vdlmk
 db95ab881d4524abd5a156af7b4fdecba34036cbec9bdae340d84ccacdf548e0  bin/vdloopdio
 685f951d966bdfcab7dae83398cd6e6aba5446da13d00dc4aeade9d46671c90a  bin/vdmemd
-492956662ec4a53dad13edd459de999d8d2d13d02700b682bc66ce078799f1fa  bin/vdminipanel
+ed6f18e09c63454d8ec8f8f8879cae5e668ee9a6dcfaf9442f9f19ef5511fdba  bin/vdminipanel
 10bbb36d045269a1cb91e13696a1178566a219a964a726f798a44b8f6ad9ada6  bin/vdnocap
 fdeb2f91865b6e121f2334c5660010d042bb3c04687beeb0d0c6a7fbb68e06b9  bin/vdshutwatch
 fd2708d193d0070031e6a61f176e1c25288e2b75a99016d6c45baf894139cd05  bin/veradroid-epd

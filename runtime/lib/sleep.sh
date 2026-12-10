@@ -54,10 +54,15 @@ screensaver_show() {
         _wc_root="$SYS"
         _wc_pid=$(cat "$W/pid" 2>/dev/null || true)
         [ -n "$_wc_pid" ] && [ -d "/proc/$_wc_pid/root/data" ] && _wc_root="/proc/$_wc_pid/root"
-        if zd_timeout 4 "$ZD/bin/vdminipanel" cover --root "$_wc_root" --fallback-root "$SYS" --fb >/dev/null 2>&1; then
-            t "sleep: drew WeRead book cover screensaver"
+        # 记录命中的 bookid / 封面路径（上游 0.4.61 的 vdminipanel 会在 stdout 输出），便于核对“封面是否是当前在读的书”
+        _wc_rc=0
+        _wc_out=$(zd_timeout 4 "$ZD/bin/vdminipanel" cover --root "$_wc_root" --fallback-root "$SYS" --fb 2>&1) || _wc_rc=$?
+        _wc_out=$(printf '%s' "$_wc_out" | tr '\n' ' ' | cut -c1-200)
+        if [ "$_wc_rc" = 0 ]; then
+            t "sleep: drew WeRead book cover screensaver ($_wc_out)"
             return 0
         fi
+        t "sleep: weread cover skipped (rc=$_wc_rc $_wc_out), fallback to default screensaver"
     fi
     _img=
     for _f in "$ZD/screensaver"/*.png "$ZD/screensaver"/*.jpg "$ZD/screensaver"/*.jpeg /usr/share/blanket/screensaver/bg_ss*.png; do

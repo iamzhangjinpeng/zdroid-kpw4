@@ -74,7 +74,7 @@ weread_slim_components() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     grep -q "^$_pkg " "$SYS/data/system/packages.list" 2>/dev/null || return 0
     _vc=$(sed -n "s#.*<package name=\"$_pkg\" .* version=\"\([0-9]*\)\".*#\1#p" "$SYS/data/system/packages.xml" 2>/dev/null | head -n 1)
-    [ -n "$_vc" ] && [ "$(cat "$SYS/data/.zd-slim-vc2" 2>/dev/null)" = "$_vc" ] && return 0
+    [ -n "$_vc" ] && [ "$(cat "$SYS/data/.zd-slim-vc2" 2>/dev/null)" = "${_vc}+r2" ] && return 0
 
     _pref=$(zd_in) || return 0
     _ok=$(
@@ -93,6 +93,11 @@ weread_slim_components() {
             com.xiaomi.push.service.XMJobService \
             com.xiaomi.push.service.receivers.PingReceiver \
             com.huawei.hms.support.api.push.service.HmsMsgService \
+            com.heytap.msp.push.service.DataMessageCallbackService \
+            com.heytap.msp.push.service.CompatibleDataMessageCallbackService \
+            com.vivo.push.sdk.service.CommandClientService \
+            com.meizu.cloud.pushsdk.NotificationService \
+            com.tencent.bugly.beta.upgrade.UpgradeStateListener \
         | zd_timeout 60 $_pref /system/bin/sh -c '
             export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system
             p=$1; ok=0; seg=0
@@ -110,7 +115,7 @@ weread_slim_components() {
     )
     _cnt=${_ok%%:*}; _seg=${_ok#*:}
     if [ "${_cnt:-0}" -gt 0 ] 2>/dev/null; then
-        [ -n "$_vc" ] && echo "$_vc" > "$SYS/data/.zd-slim-vc2" 2>/dev/null || true
+        [ -n "$_vc" ] && echo "${_vc}+r2" > "$SYS/data/.zd-slim-vc2" 2>/dev/null || true
     fi
     t "weread: slim disabled ${_cnt:-0} component(s), SegmentService=${_seg:-0} (vc=${_vc:-?})"
 }

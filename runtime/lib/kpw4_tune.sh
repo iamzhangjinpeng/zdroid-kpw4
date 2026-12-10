@@ -305,7 +305,36 @@ kpw4_cpu_restore() {
     [ -f "$W/cpu_gov.orig" ] && [ -w "$_g" ] && cat "$W/cpu_gov.orig" > "$_g" 2>/dev/null || true
     rm -f "$W/cpu_gov.orig"
 }
+# 单核 CFS 调度切片（对齐上游 Mini 0.4.60 cfs_tune_on；KPW4 单核 A9）：首次修改前保存原值，停止时恢复
+kpw4_cfs_tune_on() {
+    [ "${CFS_TUNE:-1}" = 1 ] || return 0
+    [ "$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)" -le 1 ] 2>/dev/null || return 0
+    _cfs_ok=0; _cfs_log=
+    for _cfs_kv in "sched_latency_ns:${SCHED_LATENCY_NS:-6000000}" \
+                   "sched_min_granularity_ns:${SCHED_MIN_GRANULARITY:-750000}" \
+                   "sched_wakeup_granularity_ns:${SCHED_WAKEUP_GRANULARITY:-1000000}"; do
+        _cfs_k=${_cfs_kv%%:*}; _cfs_v=${_cfs_kv#*:}
+        _cfs_f=/proc/sys/kernel/$_cfs_k
+        [ -w "$_cfs_f" ] || continue
+        read -r _cfs_cur < "$_cfs_f" 2>/dev/null || continue
+        [ -f "$W/cfs.$_cfs_k.orig" ] || printf '%s\n' "$_cfs_cur" > "$W/cfs.$_cfs_k.orig" 2>/dev/null || continue
+        _cfs_log="$_cfs_log $_cfs_k=$_cfs_cur->$_cfs_v"
+        [ "$_cfs_cur" = "$_cfs_v" ] && continue
+        echo "$_cfs_v" > "$_cfs_f" 2>/dev/null && _cfs_ok=1
+    done
+    [ -f "$W/cfs.logged" ] || { : > "$W/cfs.logged" 2>/dev/null; t "cfs: single-core slice${_cfs_log:- (unavailable)}"; }
+}
+kpw4_cfs_tune_restore() {
+    for _cfs_k in sched_latency_ns sched_min_granularity_ns sched_wakeup_granularity_ns; do
+        [ -f "$W/cfs.$_cfs_k.orig" ] || continue
+        read -r _cfs_v < "$W/cfs.$_cfs_k.orig" 2>/dev/null
+        [ -n "$_cfs_v" ] && [ -w "/proc/sys/kernel/$_cfs_k" ] && echo "$_cfs_v" > "/proc/sys/kernel/$_cfs_k" 2>/dev/null
+        rm -f "$W/cfs.$_cfs_k.orig"
+    done
+    rm -f "$W/cfs.logged"
+}
 kpw4_cpu_tune_on() {
+    kpw4_cfs_tune_on
     _g=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
     [ -r "$_g" ] || return 0
     read -r _gov < "$_g" 2>/dev/null || return 0
@@ -328,6 +357,7 @@ kpw4_cpu_tune_on() {
     done
 }
 kpw4_cpu_tune_restore() {
+    kpw4_cfs_tune_restore
     [ -f "$W/cpu_tune.orig" ] || return 0
     while read -r _f _v; do [ -w "$_f" ] && echo "$_v" > "$_f" 2>/dev/null || true; done < "$W/cpu_tune.orig"
     rm -f "$W/cpu_tune.orig"
