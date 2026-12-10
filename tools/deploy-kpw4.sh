@@ -113,10 +113,11 @@ case "$MODE" in
             done
             [ "$_vdsynced" -gt 0 ] && echo "[deploy] synced $_vdsynced vdloop.ko module(s)"
         fi
-        # 热更顺带关掉 vdloop（阅读中途退回 Kindle 排查期间默认关；state 文件热更不会被 conf 覆盖）
+        # 热更强制 Mode 1：清掉可能残留的 Mode 2 开关（保留 vdloop）
         mkdir -p "$_dst/state"
-        echo 0 > "$_dst/state/loop-kmod"
-        echo "[deploy] wrote $_dst/state/loop-kmod=0 (vdloop off until long-read is stable)"
+        echo 0 > "$_dst/state/loop-kmod-direct"
+        rm -f "$_dst/state/loop-kmod" 2>/dev/null || true
+        echo "[deploy] wrote $_dst/state/loop-kmod-direct=0 (vdloop Mode 1; Mode 2 off)"
         find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         echo "[deploy] updated $_dst (previous version backed up to $_bak)" ;;
@@ -126,8 +127,8 @@ case "$MODE" in
         echo "[deploy] syncing runtime/config/entries to $TARGET:/mnt/base-us/zdroid-kpw4 ..."
         ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4 ]; mkdir -p /mnt/base-us/zdroid-kpw4/backup.prev /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/tools /mnt/base-us/zdroid-kpw4/entries; rm -rf /mnt/base-us/zdroid-kpw4/backup.prev/*; [ -d /mnt/base-us/zdroid-kpw4/runtime ] && cp -rf /mnt/base-us/zdroid-kpw4/runtime /mnt/base-us/zdroid-kpw4/backup.prev/; [ -d /mnt/base-us/zdroid-kpw4/config ] && cp -rf /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/backup.prev/'
         tar --format=ustar -cf - -C "$REPO" runtime config/zdroid.conf entries tools/diag-kpw4.sh \
-            | ssh "$TARGET" 'set -e; tar -xf - -C /mnt/base-us/zdroid-kpw4; chmod 755 /mnt/base-us/zdroid-kpw4/runtime/*.sh /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/base-us/zdroid-kpw4/tools/*.sh 2>/dev/null || true; mkdir -p /mnt/base-us/zdroid-kpw4/state; echo 0 > /mnt/base-us/zdroid-kpw4/state/loop-kmod; for _e in ZDroid-WeRead.sh ZDroid-Diag.sh; do [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done; for _e in ZDroid-Stop.sh ZDroid-AOT.sh ZDroid-Install.sh; do [ -f "/mnt/us/documents/$_e" ] && [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done'
-        echo "[deploy] wrote state/loop-kmod=0 on device (vdloop off until long-read is stable)"
+            | ssh "$TARGET" 'set -e; tar -xf - -C /mnt/base-us/zdroid-kpw4; chmod 755 /mnt/base-us/zdroid-kpw4/runtime/*.sh /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/base-us/zdroid-kpw4/tools/*.sh 2>/dev/null || true; mkdir -p /mnt/base-us/zdroid-kpw4/state; echo 0 > /mnt/base-us/zdroid-kpw4/state/loop-kmod-direct; rm -f /mnt/base-us/zdroid-kpw4/state/loop-kmod; for _e in ZDroid-WeRead.sh ZDroid-Diag.sh; do [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done; for _e in ZDroid-Stop.sh ZDroid-AOT.sh ZDroid-Install.sh; do [ -f "/mnt/us/documents/$_e" ] && [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done'
+        echo "[deploy] wrote state/loop-kmod-direct=0 on device (vdloop Mode 1; Mode 2 off)"
         if [ -f "$REPO/assets/bin/vdminipanel" ]; then
             tar --format=ustar -cf - -C "$REPO/assets/bin" vdminipanel \
                 | ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/bin ] && tar -xf - -C /mnt/base-us/zdroid-kpw4/bin && chmod 755 /mnt/base-us/zdroid-kpw4/bin/vdminipanel'

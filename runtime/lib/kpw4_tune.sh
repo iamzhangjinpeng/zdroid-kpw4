@@ -211,21 +211,14 @@ kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
 
-    # vdloop Mode 2（或 >=4.4 LOOP_SET_DIRECT_IO）激活时 /sys/block/<dev>/loop/dio=1，
-    # 已无 vfat/eMMC 重复页缓存，免去定时 --drop；Mode 1 时 dio=0，仍照常按 idle-skip 去重。
-    _dd_dio=1; _dd_any=0
+    # Mode 2：dio=1，镜像页不经 vfat/loop0；但宿主仍经 loop0 用整块 userstore 分区，
+    # 完全跳过 --drop 会让分区页缓存在 512MB 上胀死。只压 backing 分区，且看 MemAvailable。
+    _dd_dio=1; _dd_any=0; _dd_loopd=0
     for _dd_l in $(img_loops); do
         _dd_any=1
+        case "$_dd_l" in loopd*) _dd_loopd=1 ;; esac
         [ "$(cat "/sys/block/$_dd_l/loop/dio" 2>/dev/null)" = 1 ] || { _dd_dio=0; break; }
     done
-    if [ "$_dd_any" = 1 ] && [ "$_dd_dio" = 1 ]; then
-        if [ ! -f "$W/dedup.dio_skip" ]; then
-            : > "$W/dedup.dio_skip" 2>/dev/null || true
-            t "mem: loop cache dedup skipped (direct I/O / vdloop mode 2 active: $(img_loops | tr '\n' ' '))"
-        fi
-        return 0
-    fi
-    rm -f "$W/dedup.dio_skip" 2>/dev/null || true
 
     _d=$(awk '$2 == "/mnt/base-us" {print $1}' /proc/mounts | tail -n 1)
     # 兼容 KPW4 的 /dev/loop/0 与 /dev/loop0 两种设备名格式
@@ -238,6 +231,31 @@ kpw4_dedup_start() {
     _boot_s=${CACHE_DEDUP_BOOT_S:-3}
     _read_s=${CACHE_DEDUP_S:-15}
     _idle_s=${CACHE_DEDUP_IDLE_S:-45}
+    _min_avail_kb=${CACHE_DEDUP_MIN_AVAIL_KB:-81920}
+
+    if [ "$_dd_any" = 1 ] && [ "$_dd_dio" = 1 ]; then
+        rm -f "$W/dedup.dio_skip" 2>/dev/null || true
+        (
+            while [ -f "$W/pid" ]; do
+                if [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; then
+                    sleep 30
+                    continue
+                fi
+                [ -f "$W/ui.ready" ] || { sleep 5; continue; }
+                _avail=$(awk '/^MemAvailable:/{print $2; exit}' /proc/meminfo 2>/dev/null)
+                case "$_avail" in ''|*[!0-9]*) _avail=0 ;; esac
+                # 内存紧时才丢 userstore 分区页；不碰 SYSTEM_IMG（Mode 2 本就不走它的页缓存）
+                if [ -n "$_bk" ] && [ "$_avail" -gt 0 ] 2>/dev/null && [ "$_avail" -lt "$_min_avail_kb" ] 2>/dev/null; then
+                    "$ZD/bin/vdloopdio" --drop "$_bk" 2>/dev/null || true
+                fi
+                sleep 30
+            done
+        ) </dev/null >/dev/null 2>&1 &
+        echo $! > "$W/dedup.pid"
+        t "mem: mode2 bk-only pressure dedup (bk=${_bk:-none}, min_avail_kb=$_min_avail_kb)"
+        return 0
+    fi
+
     (
         _t_ready=
         while [ -f "$W/pid" ]; do
@@ -258,8 +276,6 @@ kpw4_dedup_start() {
             [ $((_up - _t_ready)) -lt 60 ] 2>/dev/null && _iv=$_boot_s
 
             # 触摸活跃窗口内跳过 drop，避免打掉正在用的 base.odex / 字形页缓存。
-            # 优先 touch_ts/lasttouch（随触摸更新）；lastinput 可能仅随 poke 节流刷新。
-            # 取所有来源中「最新一次触摸」的年龄，与 wall-clock 比较。
             _skip=0
             if [ "$_idle_s" -gt 0 ] 2>/dev/null; then
                 _now=$(date +%s 2>/dev/null || echo 0)
@@ -272,7 +288,6 @@ kpw4_dedup_start() {
                         read -r _ts < "$_tsf" 2>/dev/null || _ts=
                         case "$_ts" in ''|*[!0-9]*) _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0) ;; esac
                         case "$_ts" in ''|*[!0-9]*) continue ;; esac
-                        # 内容若是 uptime 量级（远小于 epoch），改用 mtime
                         if [ "$_ts" -lt 1000000000 ] 2>/dev/null; then
                             _ts=$(stat -c %Y "$_tsf" 2>/dev/null || echo 0)
                             case "$_ts" in ''|*[!0-9]*) continue ;; esac
@@ -289,8 +304,12 @@ kpw4_dedup_start() {
                 fi
             fi
             if [ "$_skip" = 0 ]; then
-                "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
-                # 与 poke 时间线对齐：仅在真正 drop 时记一行（频率低，可忽略开销）
+                # Mode 1 / 普通 loop：照常丢镜像+分区冗余页。vdloop Mode 1 的关键是 _bk。
+                if [ "$_dd_loopd" = 1 ] && [ -n "$_bk" ]; then
+                    "$ZD/bin/vdloopdio" --drop "$_bk" 2>/dev/null || true
+                else
+                    "$ZD/bin/vdloopdio" --drop "$SYSTEM_IMG" $_bk 2>/dev/null || true
+                fi
                 if [ -f "$W/touchtrace.on" ]; then
                     _de=$(date +%s 2>/dev/null || echo 0)
                     _du=0
@@ -302,7 +321,7 @@ kpw4_dedup_start() {
         done
     ) </dev/null >/dev/null 2>&1 &
     echo $! > "$W/dedup.pid"
-    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot ${_boot_s}s / read ${_read_s}s, idle-skip ${_idle_s}s, wait-ui.ready)"
+    t "mem: loop cache dedup started ($SYSTEM_IMG${_bk:+ + $_bk}, boot ${_boot_s}s / read ${_read_s}s, idle-skip ${_idle_s}s, wait-ui.ready, loopd=$_dd_loopd)"
 }
 
 kpw4_dedup_stop() {

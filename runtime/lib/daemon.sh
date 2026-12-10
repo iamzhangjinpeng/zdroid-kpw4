@@ -112,14 +112,24 @@ watchdog_dump_death() {
         echo "--- last start.log ---"
         tail -n 40 "$ZD/logs/start.log" 2>/dev/null || true
     } > "$_wd" 2>/dev/null || true
-    t "watchdog: wrote death dump to $_wd (had_vdloop=$_had_vd)"
-    # 阅读中途挂掉且当时走 vdloop：自动熔断，下次冷启动改普通 loop
-    if [ "$_had_vd" = 1 ]; then
+    # 是否 Mode 2（直通分区）——长读挂掉时只降 Mode，不关整个 vdloop
+    _had_m2=0
+    for _b in /sys/block/loopd*/loop/vd_mode; do
+        [ -e "$_b" ] || continue
+        [ "$(cat "$_b" 2>/dev/null)" = 2 ] && _had_m2=1 && break
+    done
+    if [ "$_had_m2" != 1 ] && grep -q 'vdloop: mounted.*(mode 2' "$ZD/logs/start.log" 2>/dev/null; then
+        _had_m2=1
+    fi
+    t "watchdog: wrote death dump to $_wd (had_vdloop=$_had_vd mode2=$_had_m2)"
+    if [ "$_had_m2" = 1 ]; then
         mkdir -p "$ZD/state" 2>/dev/null || true
-        echo 0 > "$ZD/state/loop-kmod" 2>/dev/null || true
-        rm -f "$ZD/state/loop-kmod.pending" 2>/dev/null || true
-        printf '%s mid-session death on vdloop -> state/loop-kmod=0\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
-        t "watchdog: mid-session death on vdloop, auto-disabled (state/loop-kmod=0)"
+        echo 0 > "$ZD/state/loop-kmod-direct" 2>/dev/null || true
+        printf '%s mid-session death on vdloop mode2 -> state/loop-kmod-direct=0 (keep Mode 1)\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
+        t "watchdog: mid-session death on Mode 2, demoted to Mode 1 (state/loop-kmod-direct=0)"
+    elif [ "$_had_vd" = 1 ]; then
+        printf '%s mid-session death on vdloop mode1 (no auto-disable; see watchdog-death.log)\n' "$(date '+%F %T')" >> "$ZD/logs/exit.log" 2>/dev/null || true
+        t "watchdog: mid-session death on vdloop Mode 1 — left enabled, inspect death dump"
     fi
 }
 

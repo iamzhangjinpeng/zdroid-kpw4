@@ -226,7 +226,7 @@ _vd_log() {
     [ -d "$W" ] && printf '%s\n' "vdloop: $*" >> "$W/storage.msg" 2>/dev/null || true
 }
 
-# 优先级：环境变量 LOOP_KMOD > $ZD/state/loop-kmod（含熔断自动写 0）> config/zdroid.conf（默认 0）
+# 优先级：环境变量 LOOP_KMOD > $ZD/state/loop-kmod（含熔断自动写 0）> config/zdroid.conf（默认 1）
 vdloop_want() {
     if [ -n "${LOOP_KMOD_ENV:-}" ]; then
         echo "$LOOP_KMOD_ENV"
@@ -238,7 +238,22 @@ vdloop_want() {
             0|1) echo "$_vw_s"; return 0 ;;
         esac
     fi
-    _zd_conf_get LOOP_KMOD 0
+    _zd_conf_get LOOP_KMOD 1
+}
+
+# Mode 2 开关：环境变量 > state/loop-kmod-direct（中途挂掉会写 0）> conf（默认 0=仅 Mode 1）
+vdloop_direct_want() {
+    if [ -n "${LOOP_KMOD_DIRECT_ENV:-}" ]; then
+        echo "$LOOP_KMOD_DIRECT_ENV"
+        return 0
+    fi
+    if [ -r "$ZD/state/loop-kmod-direct" ]; then
+        _vdw_s=$(tr -cd '0-9' < "$ZD/state/loop-kmod-direct" 2>/dev/null)
+        case "$_vdw_s" in
+            0|1) echo "$_vdw_s"; return 0 ;;
+        esac
+    fi
+    _zd_conf_get LOOP_KMOD_DIRECT 0
 }
 
 vdloop_ko() {
@@ -287,7 +302,7 @@ vdloop_attach() { # img
     [ -b "$_va_d" ] || { _vd_log "cannot create block node $_va_d"; return 1; }
 
     _va_lo=
-    _va_dir=${LOOP_KMOD_DIRECT_ENV:-$(_zd_conf_get LOOP_KMOD_DIRECT 1)}
+    _va_dir=$(vdloop_direct_want)
     case "$1" in
         "$SYS"/*) ;;
         /mnt/base-us/*)
@@ -336,12 +351,26 @@ vdloop_mount() { # img dir opts_turbo opts_safe
     _vm_d=$(vdloop_attach "$1") || return 1
     _vm_s="/sys/block/${_vm_d##*/}"
 
-    for _vm_o in "$3" "$4" ""; do
+    # Mode 2 双设备写 + barrier=0 易在长读后弄脏/卡住；若实际进了 Mode 2，优先用带屏障的安全选项
+    _vm_mode_try=$(cat "$_vm_s/loop/vd_mode" 2>/dev/null || echo 0)
+    _vm_opts_a=$3; _vm_opts_b=$4
+    if [ "$_vm_mode_try" = 2 ]; then
+        _vm_opts_a="rw,noatime,nodiratime,barrier=1,commit=30"
+        _vm_opts_b="rw,noatime,nodiratime,barrier=1"
+        _vd_log "mode 2 active: using barrier=1 mount opts (host still shares this eMMC partition)"
+    fi
+
+    for _vm_o in "$_vm_opts_a" "$_vm_opts_b" ""; do
         if { [ -n "$_vm_o" ] && mount -t ext4 -o "$_vm_o" "$_vm_d" "$2" 2>/dev/null; } \
            || { [ -z "$_vm_o" ] && mount -t ext4 "$_vm_d" "$2" 2>/dev/null; }; then
             _vm_mode=$(cat "$_vm_s/loop/vd_mode" 2>/dev/null || echo "?")
             _vm_ext=$(cut -d' ' -f1 "$_vm_s/loop/vd_extents" 2>/dev/null || echo "?")
             _vd_log "mounted $2 via ${_vm_d##*/} (mode ${_vm_mode}, ${_vm_ext} extents, opts=${_vm_o:-default})"
+            # 挂上后若落到 Mode 2，再 remount 一次屏障（turbo 路径误挂时兜底）
+            if [ "$_vm_mode" = 2 ]; then
+                mount -o remount,barrier=1,commit=30 "$2" 2>/dev/null \
+                    || mount -o remount,barrier=1 "$2" 2>/dev/null || true
+            fi
             return 0
         fi
     done
