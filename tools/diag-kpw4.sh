@@ -154,6 +154,9 @@ fi
     dump_file "16. Input log" "$W/input.log" 60
     dump_file "17. Input stderr" "$W/input.err" 40
     dump_file "18. Actions log" "/dev/shm/zdroid-kpw4-actions.log" 60
+    dump_file "18b. Exit reason (live)" "$W/exit.reason" 10
+    dump_file "18c. Exit history" "$ZD/logs/exit.log" 40
+    dump_file "18d. Watchdog death dump" "$ZD/logs/watchdog-death.log" 120
     dump_file "19. vdmemd log" "$W/vdmemd.log" 60
     dump_file "20. vdkaf log" "$W/vdkaf.log" 40
     dump_file "21. shutw log" "$W/shutw.log" 40

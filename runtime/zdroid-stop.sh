@@ -186,7 +186,7 @@ fi
 # 清理运行时 tmpfs 状态
 rm -rf "$X" "$FZ" "$W/alarmfix" "$W/exiting" "$W/thawing" "$W/stop-bundle"
 rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W/saver.t0" \
-      "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
+      "$W/splash.on" "$W/exit.ack" "$W/exit.reason" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
       "$W/lastinput" "$W/lastpoke" "$W/touchtrace.on" "$W/touchtrace.last" "$W/touchtrace.log" "$W/ui.ready" \
       "$W/dedup.dio_skip" "$W/storage.msg" \
       "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/installing" \

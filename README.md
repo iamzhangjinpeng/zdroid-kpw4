@@ -9,7 +9,7 @@
 
 ### 已安装 v1.1.4：更新后直接用
 
-不用重装系统盘，也不用再下底座包。先在 Kindle 上彻底退出微信读书（书架上的 Stop，或右下角长按），再插 USB。在这台已经放好 `vdloop.ko` 的电脑上执行：
+不用重装系统盘，也不用再下底座包。先在 Kindle 上彻底退出微信读书（书架上的 Stop，或右下角长按），再插 USB：
 
 ```sh
 git checkout main
@@ -17,9 +17,7 @@ git pull
 sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ```
 
-安全弹出后，点书架上的 **ZDroid WeRead**。这次启动会自动用 `vdloop` 挂系统盘；没有对版模块或挂载失败时，仍走原来的普通 loop，阅读不受影响。
-
-想确认是否生效：点 **ZDroid Diag**，或看 `zdroid-kpw4/logs/start.log`，应有 `vdloop: mounted ... mode 2`。Mode 2 时不再定时清页缓存。若要关回普通 loop，在 Kindle 的 `zdroid-kpw4/state/loop-kmod` 里写入 `0`（这个文件热更新不会覆盖）。连续两次冷启动都没进到微信读书，脚本也会自己写成 `0`；确认机器正常后删掉该文件，下次又会按默认打开。
+安全弹出后点 **ZDroid WeRead**。**`vdloop` 默认先关着**（普通 `loop`）：此前默认打开后出现过「读约 10 分钟突然退回 Kindle」的报告，长读稳定性未验证前先回退。若要试用，在 `zdroid-kpw4/state/loop-kmod` 写入 `1`（热更不覆盖该文件），启动日志应有 `vdloop: mounted ... mode 2`；异常时看 `logs/exit.log` / Diag，或把该文件改回 `0`。
 
 ![Kindle Paperwhite 4 书架脚本封面效果](docs/images/bookshelf-icons.png)
 
@@ -212,10 +210,10 @@ sync
 
 ![KPW4 4.1.15 运行时架构与实机优化对比](docs/images/architecture-perf.png)
 
-- **系统盘默认走 vdloop（Mode 2 直通 eMMC）**：对上固件的 `vdloop.ko` 时，系统盘不再在页缓存里存三份；Mode 2 成功后不再定时 `--drop`。模块缺失、`insmod` 失败或挂载失败自动退回普通 loop。退回后仍是：进入阅读界面前不 drop，之后前 60 秒每 `3s`、阅读态每 `15s`，且最近触摸 `45s` 内跳过。`LOOP_KMOD` 不读 `user.conf`（挂载发生在读配置之前）；要关写 `zdroid-kpw4/state/loop-kmod` 为 `0`。
+- **系统盘 loop / 可选 vdloop**：默认普通 `loop`（`LOOP_KMOD=0`）。长读稳定性确认前不默认开 vdloop；要试用在 `zdroid-kpw4/state/loop-kmod` 写 `1`（不读 `user.conf`，挂载早于配置加载）。Mode 2 成功后跳过定时 `--drop`；模块缺失或挂载失败自动退回普通 loop。普通 loop / Mode 1 仍是：进阅读界面前不 drop，之后前 60 秒每 `3s`、阅读态每 `15s`，最近触摸 `45s` 内跳过。容器异常退出会写 `logs/exit.log` 与 `logs/watchdog-death.log`。
 - **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=30`、`BOOST_MS=550`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
 - **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（约 **40 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；支持书架长按卸载第三方 App、纯 Java `ApkPkgReader` 精准解析待装 APK 包名；分段黑白调光条（步长 `1`）+ 零灰幕防残影设计；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
-- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。`LOOP_KMOD` 例外，关闭请写 `zdroid-kpw4/state/loop-kmod`。
+- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。`LOOP_KMOD` 例外：开关请写 `zdroid-kpw4/state/loop-kmod`（`1` 试用 / `0` 关闭）。
 - **编译桌面、热更新与上游跟踪**：
   ```sh
   sh tools/build-zdroid-home.sh                           # 从源码重编签名 runtime/ZDroidHome.apk

@@ -68,11 +68,46 @@ settings_apply_live() {
 }
 
 # --- 3. 返回 Kindle / 彻底关闭 / 重启 ---
+exit_note() { # source detail
+    _en_line=$(printf '%s source=%s detail=%s' "$(date '+%F %T')" "$1" "$2")
+    printf '%s\n' "$_en_line" > "$W/exit.reason" 2>/dev/null || true
+    if [ -d "$ZD/logs" ]; then
+        printf '%s\n' "$_en_line" >> "$ZD/logs/exit.log" 2>/dev/null || true
+    fi
+    t "daemon: $_en_line"
+}
+
+# 容器 init 已死时尽快抓现场（随后 do_stop 会清掉 tmpfs）
+watchdog_dump_death() {
+    _wd="$ZD/logs/watchdog-death.log"
+    {
+        echo "==== $(date '+%F %T') container init gone ===="
+        echo "pid_file=$(cat "$W/pid" 2>/dev/null)"
+        echo "booted=$([ -f "$W/booted" ] && echo 1 || echo 0) frozen=$([ -f "$W/frozen" ] && echo 1 || echo 0) saver=$([ -f "$W/saver_frozen" ] && echo 1 || echo 0)"
+        echo "--- mounts ---"
+        awk -v s="$SYS" '$2 == s || index($2, s "/") == 1 || $2 == "/mnt/base-us" {print}' /proc/mounts 2>/dev/null || true
+        echo "--- loop / loopd ---"
+        for _b in /sys/block/loop*/loop/backing_file /sys/block/loopd*/loop/backing_file; do
+            [ -e "$_b" ] || continue
+            _d=${_b%/loop/backing_file}
+            echo "${_d##*/}: file=$(cat "$_b" 2>/dev/null) mode=$(cat "$_d/loop/vd_mode" 2>/dev/null) dio=$(cat "$_d/loop/dio" 2>/dev/null)"
+        done
+        echo "--- mem ---"
+        awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):/ {print}' /proc/meminfo 2>/dev/null || true
+        echo "--- dmesg (vdloop/I/O/ext4) ---"
+        dmesg 2>/dev/null | grep -iE 'vdloop|loopd|I/O error|ext4|Buffer I/O|Ext4-fs error|Out of memory|Kill process' | tail -n 80 || true
+        echo "--- last start.log ---"
+        tail -n 40 "$ZD/logs/start.log" 2>/dev/null || true
+    } > "$_wd" 2>/dev/null || true
+    t "watchdog: wrote death dump to $_wd"
+}
+
 do_exit() {
     touch "$W/exit.ack" 2>/dev/null || true
     mkdir "$W/exiting" 2>/dev/null || return 0
     exec 3>&- 2>/dev/null || true
     zd_load_conf
+    [ -f "$W/exit.reason" ] || exit_note cmd "exit RETURN_MODE=$RETURN_MODE"
     t "daemon: return to kindle requested (RETURN_MODE=$RETURN_MODE)"
 
     # 尚未开机完成时直接彻底停止，不冻结半截系统
@@ -116,6 +151,7 @@ do_exit() {
 }
 
 do_stop() {
+    [ -f "$W/exit.reason" ] || exit_note cmd stop
     t "daemon: full stop requested"
     exec 3>&- 2>/dev/null || true
     exec >>/tmp/zdroid-kpw4-stop.log 2>&1
@@ -359,6 +395,8 @@ watchdog_loop() {
         fi
         [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || {
             t "watchdog: container init exited, running stop"
+            exit_note watchdog container-init-exited
+            watchdog_dump_death
             do_stop
             break
         }
@@ -375,7 +413,10 @@ watchdog_loop() {
         alive "$W/cmd.pid" || { cmd_listen & echo $! > "$W/cmd.pid"; }
         alive "$W/epd.pid" || { t "watchdog: epd died, restarting"; display_start; epd_send REDRAW || true; }
         alive "$W/sleep.pid" || { sleep_watch & echo $! > "$W/sleep.pid"; }
-        alive "$W/dedup.pid" || kpw4_dedup_start
+        # Mode 2 跳过 dedup 时只留 dio_skip 标记、不写 dedup.pid；勿每 60s 空转再调一次
+        if ! alive "$W/dedup.pid" && [ ! -f "$W/dedup.dio_skip" ]; then
+            kpw4_dedup_start
+        fi
         if [ -x "$ZD/bin/vdmemd" ] && [ -f "$W/vdmemd.pid" ] && ! alive "$W/vdmemd.pid" && [ ! -f "$W/restarting" ]; then
             # 兜底解冻任何被 vdmemd SIGSTOP 的残留 T 态容器进程，再按上限重启 vdmemd
             for _cp in $(container_pids); do
