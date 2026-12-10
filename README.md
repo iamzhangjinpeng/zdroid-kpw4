@@ -7,6 +7,20 @@
 
 专为 **KPW4（单核 Cortex-A9 / 512 MB 内存 / 1072×1448 300 ppi）** 从零编写的极简启动器：去掉多机型冗余包袱，**无需 SSH、无需懂命令行**，直接从本仓库下载文件拷入 Kindle，在书架点击图标即可完成离线安装、启动微信读书、合盖休眠与安全返回 Kindle 书架。
 
+### 已安装 v1.1.4：更新后直接用
+
+不用重装系统盘，也不用再下底座包。先在 Kindle 上彻底退出微信读书（书架上的 Stop，或右下角长按），再插 USB。在这台已经放好 `vdloop.ko` 的电脑上执行：
+
+```sh
+git checkout main
+git pull
+sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
+```
+
+安全弹出后，点书架上的 **ZDroid WeRead**。这次启动会自动用 `vdloop` 挂系统盘；没有对版模块或挂载失败时，仍走原来的普通 loop，阅读不受影响。
+
+想确认是否生效：点 **ZDroid Diag**，或看 `zdroid-kpw4/logs/start.log`，应有 `vdloop: mounted ... mode 2`。Mode 2 时不再定时清页缓存。若要关回普通 loop，在 Kindle 的 `zdroid-kpw4/state/loop-kmod` 里写入 `0`（这个文件热更新不会覆盖）。连续两次冷启动都没进到微信读书，脚本也会自己写成 `0`；确认机器正常后删掉该文件，下次又会按默认打开。
+
 ![Kindle Paperwhite 4 书架脚本封面效果](docs/images/bookshelf-icons.png)
 
 ---
@@ -198,10 +212,10 @@ sync
 
 ![KPW4 4.1.15 运行时架构与实机优化对比](docs/images/architecture-perf.png)
 
-- **根治 KPW4 4.1.15 双层 loop 三份页缓存风暴**：兼容 `/dev/loop/0`（带斜杠）设备名解析出底层 eMMC 分区（如 `/dev/mmcblk1p10`），开机前 60s 每 `3s`、阅读态每 `15s` 清理冗余页缓存，且最近触摸 `45s` 内跳过 `--drop`（避免打掉 `base.odex` 引发翻页数秒卡顿）；eMMC `128 KB` / loop `64 KB` 预读。本地若曾把 `CACHE_DEDUP_S` 改成 `10`，热更覆盖 `zdroid.conf` 后以仓库默认（15s + idle-skip）为准，仍可用 `user.conf` 覆盖。
+- **系统盘默认走 vdloop（Mode 2 直通 eMMC）**：对上固件的 `vdloop.ko` 时，系统盘不再在页缓存里存三份；Mode 2 成功后不再定时 `--drop`。模块缺失、`insmod` 失败或挂载失败自动退回普通 loop。退回后仍是：进入阅读界面前不 drop，之后前 60 秒每 `3s`、阅读态每 `15s`，且最近触摸 `45s` 内跳过。`LOOP_KMOD` 不读 `user.conf`（挂载发生在读配置之前）；要关写 `zdroid-kpw4/state/loop-kmod` 为 `0`。
 - **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=30`、`BOOST_MS=550`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
 - **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（约 **40 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；支持书架长按卸载第三方 App、纯 Java `ApkPkgReader` 精准解析待装 APK 包名；分段黑白调光条（步长 `1`）+ 零灰幕防残影设计；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
-- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的任意参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。
+- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。`LOOP_KMOD` 例外，关闭请写 `zdroid-kpw4/state/loop-kmod`。
 - **编译桌面、热更新与上游跟踪**：
   ```sh
   sh tools/build-zdroid-home.sh                           # 从源码重编签名 runtime/ZDroidHome.apk

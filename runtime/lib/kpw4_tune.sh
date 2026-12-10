@@ -154,10 +154,10 @@ kpw4_mem_on() {
         fi
     fi
 
-    # eMMC 预读 128 KB、loop 设备预读 64 KB + noop 调度器（避免 256KB 放大随机缺页读盘）
+    # eMMC 预读 128 KB、loop/loopd 设备预读 64 KB + noop 调度器（避免 256KB 放大随机缺页读盘）
     : > "$W/readahead.orig"
     : > "$W/iosched.orig"
-    for _b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]*; do
+    for _b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]* /sys/block/loopd[0-9]*; do
         [ -d "$_b" ] || continue
         _ra_target=128
         case "$_b" in */loop*) [ -s "$_b/loop/backing_file" ] || continue; _ra_target=64 ;; esac
@@ -210,6 +210,23 @@ kpw4_mem_restore() {
 kpw4_dedup_start() {
     [ -x "$ZD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
     alive "$W/dedup.pid" && return 0
+
+    # vdloop Mode 2（或 >=4.4 LOOP_SET_DIRECT_IO）激活时 /sys/block/<dev>/loop/dio=1，
+    # 已无 vfat/eMMC 重复页缓存，免去定时 --drop；Mode 1 时 dio=0，仍照常按 idle-skip 去重。
+    _dd_dio=1; _dd_any=0
+    for _dd_l in $(img_loops); do
+        _dd_any=1
+        [ "$(cat "/sys/block/$_dd_l/loop/dio" 2>/dev/null)" = 1 ] || { _dd_dio=0; break; }
+    done
+    if [ "$_dd_any" = 1 ] && [ "$_dd_dio" = 1 ]; then
+        if [ ! -f "$W/dedup.dio_skip" ]; then
+            : > "$W/dedup.dio_skip" 2>/dev/null || true
+            t "mem: loop cache dedup skipped (direct I/O / vdloop mode 2 active: $(img_loops | tr '\n' ' '))"
+        fi
+        return 0
+    fi
+    rm -f "$W/dedup.dio_skip" 2>/dev/null || true
+
     _d=$(awk '$2 == "/mnt/base-us" {print $1}' /proc/mounts | tail -n 1)
     # 兼容 KPW4 的 /dev/loop/0 与 /dev/loop0 两种设备名格式
     _n=$(printf '%s' "${_d##*/}" | sed 's/^loop//')

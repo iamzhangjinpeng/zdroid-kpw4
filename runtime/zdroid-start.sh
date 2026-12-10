@@ -59,10 +59,17 @@ if [ -z "${ZDROID_DETACHED:-}" ]; then
     echo 0 > /proc/$$/oom_score_adj 2>/dev/null || true
     zd_slog "launch requested pid=$$"
     if command -v setsid >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
-        exec env -i ZDROID_DETACHED=1 ZD="$ZD" PATH="$PATH" setsid sh "$0" "$@" </dev/null
+        exec env -i ZDROID_DETACHED=1 ZD="$ZD" PATH="$PATH" \
+            ${LOOP_KMOD_ENV:+LOOP_KMOD="$LOOP_KMOD_ENV"} \
+            ${LOOP_KMOD_DIRECT_ENV:+LOOP_KMOD_DIRECT="$LOOP_KMOD_DIRECT_ENV"} \
+            setsid sh "$0" "$@" </dev/null
     fi
     ZDROID_DETACHED=1
 fi
+
+# 仅在真正启动容器路径开启 vdloop 连续失败熔断计数（排除 --in-chroot / --exit / diag / install）
+ZD_VDLOOP_TRACK=1
+export ZD_VDLOOP_TRACK
 
 # 若有正在进行的 stop，最多等 30 秒让它收尾
 _sp=$(cat /tmp/zdroid-kpw4-stop.pid 2>/dev/null)
@@ -75,6 +82,7 @@ if [ -n "$_sp" ] && kill -0 "$_sp" 2>/dev/null; then
 fi
 
 # 先挂载系统盘并打开日志（超过 512KB 自动截断）
+rm -f "$W/storage.msg" 2>/dev/null || true
 if [ -f "$SYSTEM_IMG" ]; then
     storage_mount || true
 fi
@@ -91,6 +99,12 @@ fi
 
 zd_load_conf
 echo "== $(date '+%F %T') zdroid-start up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null) ui=$KINDLE_UI =="
+if [ -s "$W/storage.msg" ]; then
+    while IFS= read -r _smsg; do
+        [ -n "$_smsg" ] && t "$_smsg"
+    done < "$W/storage.msg"
+    rm -f "$W/storage.msg"
+fi
 
 # 启动全部宿主后台守护
 start_helpers() {
@@ -283,6 +297,7 @@ display_start || {
 }
 input_start || true
 container_start
+vdloop_arm_boot
 start_helpers
 
 # 后台完成 boot_completed 后初始化与微信读书拉起

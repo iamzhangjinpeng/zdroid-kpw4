@@ -259,6 +259,7 @@ weread_after_boot() {
 
     t "after_boot: sys.boot_completed=1"
     cut -d. -f1 /proc/uptime > "$W/booted"
+    rm -f "$ZD/state/loop-kmod.pending" 2>/dev/null || true
 
     # 一次性系统设置（跳过开机向导、保留 ANR「等待/关闭」弹窗防误杀、动画归零、禁用无用包、启用 VeraIME）
     if [ ! -f "$SYS/data/.zd-init-done" ]; then

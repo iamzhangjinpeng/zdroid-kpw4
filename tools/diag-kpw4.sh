@@ -74,6 +74,16 @@ run_overview() {
         ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" status 2>/dev/null | sed 's/^/  /'
     fi
     df -h /mnt/base-us "$SYS" 2>/dev/null | sed 's/^/  /'
+    _vd_want=$(command -v vdloop_want >/dev/null 2>&1 && vdloop_want || echo "${LOOP_KMOD:-0}")
+    _vd_st=$(cat "$ZD/state/loop-kmod" 2>/dev/null || echo "-")
+    _vd_pd=$(cat "$ZD/state/loop-kmod.pending" 2>/dev/null || echo "0")
+    _vd_ld=$(grep -q '^vdloop ' /proc/modules 2>/dev/null && echo "yes" || echo "no")
+    _vd_ko=$(command -v vdloop_ko >/dev/null 2>&1 && vdloop_ko 2>/dev/null || echo "none")
+    echo "  vdloop: want=$_vd_want state=$_vd_st pending=$_vd_pd loaded=$_vd_ld ko=${_vd_ko#$ZD/}"
+    for _ld in /sys/block/loopd[0-9]*; do
+        [ -d "$_ld" ] || continue
+        echo "  ${_ld##*/}: mode=$(cat "$_ld/loop/vd_mode" 2>/dev/null || echo ?) dio=$(cat "$_ld/loop/dio" 2>/dev/null || echo ?) extents=$(cat "$_ld/loop/vd_extents" 2>/dev/null || echo ?) backing=$(cat "$_ld/loop/backing_file" 2>/dev/null || echo -)"
+    done
     echo
 }
 
@@ -116,6 +126,11 @@ fi
 
     echo "--- 5. Mounts (zdroid / loop) ---"
     grep -E 'zdroid|loop|/mnt/base-us' /proc/mounts 2>/dev/null || true
+    _vd_dm=$(dmesg 2>/dev/null | grep vdloop | tail -n 10 || true)
+    if [ -n "$_vd_dm" ]; then
+        echo "[dmesg vdloop]"
+        printf '%s\n' "$_vd_dm"
+    fi
     echo
 
     dump_file "6. Active zdroid.conf" "$ZD/config/zdroid.conf" 120
