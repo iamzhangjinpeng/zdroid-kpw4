@@ -187,8 +187,8 @@ vdmemd_start() {
 
 host_oom_protect() {
     for _n in cmd watchdog sleep input epd vdkaf shutw vdmemd dedup; do
-        _p=$(cat "$W/$_n.pid" 2>/dev/null)
-        [ -n "$_p" ] && [ -w "/proc/$_p/oom_score_adj" ] && echo -800 > "/proc/$_p/oom_score_adj" 2>/dev/null || true
+        _hp=$(cat "$W/$_n.pid" 2>/dev/null)
+        [ -n "$_hp" ] && [ -w "/proc/$_hp/oom_score_adj" ] && echo -800 > "/proc/$_hp/oom_score_adj" 2>/dev/null || true
     done
 }
 
@@ -348,7 +348,6 @@ var_guard() {
 
 # --- 7. 超轻看门狗（60s 周期，彻底移除 dumpsys window 与高频 fork）---
 watchdog_loop() {
-    _p=$(cat "$W/pid" 2>/dev/null)
     _lmk_t=0
     _tick=0
     while :; do
@@ -357,7 +356,9 @@ watchdog_loop() {
         else
             sleep "${WD_INTERVAL:-60}"
         fi
-        [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || {
+        # 每轮从文件重读。host_oom_protect 以前把进程号写进同一个变量，第 4 分钟变成空，第 5 分钟误判 init 已退出。
+        _init_pid=$(cat "$W/pid" 2>/dev/null)
+        [ -n "$_init_pid" ] && kill -0 "$_init_pid" 2>/dev/null || {
             t "watchdog: container init exited, running stop"
             do_stop
             break
