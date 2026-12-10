@@ -7,9 +7,13 @@
 
 专为 **KPW4（单核 Cortex-A9 / 512 MB 内存 / 1072×1448 300 ppi）** 从零编写的极简启动器：去掉多机型冗余包袱，**无需 SSH、无需懂命令行**，直接从本仓库下载文件拷入 Kindle，在书架点击图标即可完成离线安装、启动微信读书、合盖休眠与安全返回 Kindle 书架。
 
-### 已安装 v1.1.4：更新后直接用
+### 已安装 v1.1.3：更新到 v1.1.5
 
-不用重装系统盘，也不用再下底座包。先在 Kindle 上彻底退出微信读书（书架上的 Stop，或右下角长按），再插 USB。在这台已经放好 `vdloop.ko` 的电脑上执行：
+不用重装系统盘，不丢登录和已下的书。v1.1.4 停在草稿里，不单独发布；这一版把那次上游同步和这次的改动一起发出。
+
+先在 Kindle 上彻底退出微信读书（书架上的 Stop，或右下角长按），再插 USB。
+
+从本仓库更新（电脑上的 `assets/kmod/extra/` 里已经有 `vdloop.ko`）：
 
 ```sh
 git checkout main
@@ -17,9 +21,9 @@ git pull
 sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ```
 
-安全弹出后，点书架上的 **ZDroid WeRead**。这次启动会自动用 `vdloop` 挂系统盘；没有对版模块或挂载失败时，仍走原来的普通 loop，阅读不受影响。
+从 Release 页面更新：下载 **v1.1.5** 的源码和 **`zdroid-kpw4-assets-offline.tar.gz`**。用源码里的 `runtime`、`config`、`entries`、`tools` 覆盖 Kindle 上的 `zdroid-kpw4/`。把底座包里的 `assets/kmod/extra` 合并进 `zdroid-kpw4/kmod/extra/`（v1.1.3 的底座包没有 `vdloop.ko`）。`assets/bin/vdminipanel` 也换成这一包里的。不要覆盖系统镜像。
 
-想确认是否生效：点 **ZDroid Diag**，或看 `zdroid-kpw4/logs/start.log`，应有 `vdloop: mounted ... mode 2`。Mode 2 时不再定时清页缓存。若要关回普通 loop，在 Kindle 的 `zdroid-kpw4/state/loop-kmod` 里写入 `0`（这个文件热更新不会覆盖）。连续两次冷启动都没进到微信读书，脚本也会自己写成 `0`；确认机器正常后删掉该文件，下次又会按默认打开。
+安全弹出后，点书架上的 **ZDroid WeRead**。`zdroid-kpw4/logs/start.log` 里应有 `vdloop: mounted ... mode 2`。没有对版模块或挂载失败时，仍走普通 loop。Mode 2 时不再定时清页缓存。若要关回普通 loop，在 `zdroid-kpw4/state/loop-kmod` 里写入 `0`（热更新不会覆盖这个文件）。连续两次冷启动都没进到微信读书，脚本也会自己写成 `0`；确认机器正常后删掉该文件，下次又会按默认打开。
 
 ![Kindle Paperwhite 4 书架脚本封面效果](docs/images/bookshelf-icons.png)
 
@@ -34,8 +38,8 @@ sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ### 准备工作：准备 3 样东西 + 2 GB 空间
 确保 Kindle 剩余空间 **>= 2.0 GB**，并在电脑上准备好以下 3 样文件：
 
-1. **打开本仓库的 [Releases (`v1.1.4`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.1.4) 页面，在同一个页面里下载两个文件**：
-   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.1.4` 文件夹）；
+1. **打开本仓库的 [Releases (`v1.1.5`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.1.5) 页面，在同一个页面里下载两个文件**：
+   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.1.5` 文件夹）；
    - **`zdroid-kpw4-assets-offline.tar.gz`**（约 127 MB）：KPW4 纯开源离线底座包。
 2. **微信读书墨水屏版 `2.1.2` APK**：请自行从官方渠道下载（闭源商业软件，本仓库不提供下载）。
 
@@ -44,12 +48,12 @@ sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ### 第 1 步：合并底座包并拷贝到 Kindle（支持纯鼠标拖拽，无需命令行）
 
 #### 方法 A：纯鼠标操作（不懂命令行直接照做）
-1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.1.4` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
-2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.1.4` 文件夹里，确认 `zdroid-kpw4-1.1.4/assets/rootfs/kpw4-rootfs.tar.gz` 存在。
+1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.1.5` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
+2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.1.5` 文件夹里，确认 `zdroid-kpw4-1.1.5/assets/rootfs/kpw4-rootfs.tar.gz` 存在。
 3. 把 Kindle 用数据线连上电脑，打开 Kindle 盘符，按下面 4 步复制文件：
    - 在 Kindle 根目录新建两个文件夹：`zdroid-kpw4-src` 和 `zdroid-apks`；
-   - 把 `zdroid-kpw4-1.1.4` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
-   - 把 `zdroid-kpw4-1.1.4/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
+   - 把 `zdroid-kpw4-1.1.5` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`LICENSE` 这 7 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
+   - 把 `zdroid-kpw4-1.1.5/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
    - 把你准备好的 **微信读书 `2.1.2` APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
 4. **拷贝完成后，拔线前请对照下面核对 Kindle U 盘目录结构**（最常见报错 `Missing .../assets/bin` 都是因为忘了解压 `.tar.gz` 或多套/少套了一层 `assets` 文件夹）：
    ```text
@@ -194,7 +198,7 @@ sync
 
 | 上游仓库 | 从该上游获取了哪些文件 | 存放位置 |
 |---|---|---|
-| **[xyc0677/veradroid-mini](https://github.com/xyc0677/veradroid-mini)**<br>（`veradroid-mini-legacy-0.1.0.tar.gz`） | • **15 个 KPW4 ARM 原生引擎二进制**（`assets/bin/`）：`veradroid-epd`、`veradroid-input`、`hwcomposer.kindle.so`、`libvdshim.so`、`vdkaf`、`vdkaf-sf`、`vdmemd`、`vdlmk`、`vdloopdio`、`vdminipanel`、`vdnocap`、`vdshutwatch`、`pivot_init`、`netd-hostnet`、`fbink`<br>• **KPW4 4.1.15 内核模块**（`assets/kmod/`）：`pw4-5151` / `pw4-5161001` / `pw4-5171003` / `pw4-5181` 的 `binder.ko` + `uinput.ko`，以及 `zram.ko` | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/bin/` 与 `assets/kmod/`，不进入 Git 源码树） |
+| **[xyc0677/veradroid-mini](https://github.com/xyc0677/veradroid-mini)**<br>（`veradroid-mini-legacy-0.1.0.tar.gz`） | • **15 个 KPW4 ARM 原生引擎二进制**（`assets/bin/`）：`veradroid-epd`、`veradroid-input`、`hwcomposer.kindle.so`、`libvdshim.so`、`vdkaf`、`vdkaf-sf`、`vdmemd`、`vdlmk`、`vdloopdio`、`vdminipanel`、`vdnocap`、`vdshutwatch`、`pivot_init`、`netd-hostnet`、`fbink`<br>• **KPW4 4.1.15 内核模块**（`assets/kmod/`）：`pw4-5151` / `pw4-5161001` / `pw4-5171003` / `pw4-5181` 的 `binder.ko` + `uinput.ko`，以及 `zram.ko`。v1.1.5 的离线包另外带有 `kmod/extra/` 里对得上固件的 `vdloop.ko` | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/bin/` 与 `assets/kmod/`，不进入 Git 源码树） |
 | **[xyc0677/veradroid](https://github.com/xyc0677/veradroid)**<br>（`VeraDroid-Offline-Legacy.zip` → `veradroid-legacy-0.9.5.tar.gz`） | • **Micro-AOSP 7.1.1 Cortex-A9 512MB rootfs 镜像**（`assets/rootfs/kpw4-rootfs.tar.gz`，124 MB，内置 `ro.vd.oec=2` 与 `VeraIME`；安装/启动时会自动移除原镜像自带桌面并换装本仓库自研 `ZDroidHome.apk`） | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/rootfs/`，不进入 Git 源码树） |
 | **本仓库自研源码** | `apps/zdroid-home/`（纯 Java 自研桌面、控制面板与 APK 包名解析器 `runtime/ZDroidHome.apk`）、`config/zdroid.conf`、`runtime/**`、`entries/**`、`installer/install-kpw4.sh`、`tools/**`、`assets/MANIFEST.txt` | 直接托管在本 Git 仓库中 |
 | **用户自行准备（严禁入库）** | 微信读书墨水屏版 `2.1.2` APK（版权归腾讯公司所有）、Kindle 本机生成的 `zdroid-kpw4-sys.img`、个人 `user.conf` 与日志 | 仅留在用户本机与 Kindle 中 |
