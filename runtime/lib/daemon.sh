@@ -10,6 +10,8 @@ status_write() {
     _fl=$(lipc-get-prop "$_p" flIntensity 2>/dev/null)
     _flmax=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null)
     _wifi=$(wifi_state)
+    _wname=
+    [ "$_wifi" = 1 ] && _wname=$(wifi_ssid)
     _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
     _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
     _t="$X/ctl/status.tmp.$(exec sh -c 'echo $PPID')"
@@ -22,6 +24,7 @@ status_write() {
         echo "haswarmth=0"
         echo "warmth=0"
         echo "wifi=${_wifi:-0}"
+        echo "wifissid=${_wname}"
         echo "invert=${KFB_INVERT:-0}"
         echo "directboot=0"
         echo "minibuild=kpw4-1.1.3"

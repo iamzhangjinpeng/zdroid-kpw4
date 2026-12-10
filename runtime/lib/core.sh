@@ -191,6 +191,14 @@ wifi_state() {
     [ "$_wa" = 0 ] && _ww=0
     echo "$_ww"
 }
+# 射频开着且 currentEssid 标明已连接时返回网络名。没连上或关着则为空。名字里的换行去掉，最长 32 字符。
+wifi_ssid() {
+    command -v lipc-hash-prop >/dev/null 2>&1 || return 0
+    _we=$(lipc-hash-prop -n com.lab126.wifid currentEssid 2>/dev/null) || return 0
+    printf '%s\n' "$_we" | grep -q 'connected = "yes"' || return 0
+    printf '%s\n' "$_we" | sed -n 's/^[[:space:]]*essid = "\(.*\)"[[:space:]]*$/\1/p' | head -n 1 \
+        | tr -d '\r\n' | cut -c1-32
+}
 wifi_set() { # 0|1
     _wd=$(wifi_dis wifi)
     if [ -n "$_wd" ]; then

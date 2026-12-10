@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -64,10 +65,11 @@ public class PanelActivity extends Activity {
     private int mLight = 0;
     private int mLightMax = 24;
     private boolean mWifi = false;
+    private String mWifiSsid = "";
     private boolean mInvert = false;
     private boolean mHdMode = false;
     private boolean mUiTilesInited = false;
-    private boolean mUiWifi = false;
+    private String mUiWifiLabel;
     private boolean mUiInvert = false;
     private boolean mUiHdMode = false;
     private long mLastLightEditMs = -10000L;
@@ -325,10 +327,12 @@ public class PanelActivity extends Activity {
             public void onClick(View v) {
                 mLastWifiEditMs = SystemClock.elapsedRealtime();
                 mWifi = !mWifi;
+                mWifiSsid = "";
                 updateTilesUi();
                 HostBridge.sendCmd(mWifi ? "wifi 1" : "wifi 0");
                 showFeedback(mWifi ? "已请求开启 Wi-Fi" : "已请求关闭 Wi-Fi");
                 refreshStatus(3200L);
+                refreshStatus(8000L);
             }
         });
 
@@ -515,6 +519,7 @@ public class PanelActivity extends Activity {
         }
         if (now - mLastWifiEditMs > 3000L) {
             mWifi = st.wifi;
+            mWifiSsid = st.wifiSsid == null ? "" : st.wifiSsid;
         }
         if (now - mLastInvertEditMs > 3000L) {
             mInvert = st.invert;
@@ -559,11 +564,12 @@ public class PanelActivity extends Activity {
                     mInvert ? "[已开启]" : "已关闭",
                     mInvert);
         }
-        if (!mUiTilesInited || mUiWifi != mWifi) {
-            mUiWifi = mWifi;
+        String wifiSub = HostBridge.wifiLabel(mWifi, mWifiSsid);
+        if (!mUiTilesInited || !wifiSub.equals(mUiWifiLabel)) {
+            mUiWifiLabel = wifiSub;
             styleTile(mTileWifi, mTileWifiTitle, mTileWifiSub,
                     "Wi-Fi",
-                    mWifi ? "[已开启]" : "已关闭",
+                    wifiSub,
                     mWifi);
         }
         mUiTilesInited = true;
@@ -612,7 +618,8 @@ public class PanelActivity extends Activity {
         t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t2.setGravity(Gravity.CENTER);
         t2.setSingleLine(true);
-        t2.setPadding(0, dp(3), 0, 0);
+        t2.setEllipsize(TextUtils.TruncateAt.END);
+        t2.setPadding(dp(6), dp(3), dp(6), 0);
         box.addView(t2, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

@@ -61,6 +61,7 @@ public final class HostBridge {
         public int light = 0;
         public int lightMax = 24;
         public boolean wifi = false;
+        public String wifiSsid = "";
         public boolean invert = false;
         public boolean hdMode = false;
         public int memAvailMb = -1;
@@ -85,6 +86,17 @@ public final class HostBridge {
     }
 
     private HostBridge() {}
+
+    /** 关：已关闭。开但未连接：已开启。已连接：网络名，超过 10 个字截断。 */
+    public static String wifiLabel(boolean on, String ssid) {
+        if (!on) return "已关闭";
+        if (ssid == null) return "已开启";
+        String name = ssid.trim();
+        if (name.length() == 0) return "已开启";
+        final int max = 10;
+        if (name.length() <= max) return name;
+        return name.substring(0, max) + "…";
+    }
 
     public static void sendCmd(final String cmd) {
         sendCmd(cmd, null);
@@ -274,6 +286,8 @@ public final class HostBridge {
             st.light = parseInt(m.get("light"), 0);
             st.lightMax = Math.max(1, parseInt(m.get("lightmax"), 24));
             st.wifi = "1".equals(m.get("wifi"));
+            st.wifiSsid = m.get("wifissid");
+            if (st.wifiSsid == null) st.wifiSsid = "";
             st.invert = "1".equals(m.get("invert"));
             st.memAvailMb = parseInt(m.get("memavail_mb"), parseInt(m.get("memfree_mb"), -1));
             st.diskFreeMb = parseInt(m.get("diskfree_mb"), -1);

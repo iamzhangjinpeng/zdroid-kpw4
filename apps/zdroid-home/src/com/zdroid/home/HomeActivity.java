@@ -740,7 +740,7 @@ public class HomeActivity extends Activity {
     private void applyStatusText(HostBridge.Status st) {
         if (st == null || !st.valid) return;
         StringBuilder sb = new StringBuilder();
-        sb.append(st.wifi ? "Wi-Fi 开" : "Wi-Fi 关");
+        sb.append("Wi-Fi ").append(HostBridge.wifiLabel(st.wifi, st.wifiSsid));
         sb.append("  ·  ");
         if (st.battery >= 0) {
             sb.append(st.charging ? "充电 " : "电量 ").append(st.battery).append("%");
