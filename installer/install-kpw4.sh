@@ -200,8 +200,10 @@ else
     say "Reusing existing $SYSTEM_IMG (user data preserved)"
 fi
 
-# 6. 挂载系统盘并解压 KPW4 专属 AOSP 7.1.1 rootfs（ro.vd.oec=2，保留 $SYS/data 与 user.conf）
+# 6. 挂载系统盘并解压 KPW4 专属 AOSP 7.1.1 rootfs（ro.vd.oec=2，保留 $SYS/data 与 user.conf；安装期固定走标准 loop）
 _inst_fbink=$FBINK
+LOOP_KMOD=0
+export LOOP_KMOD
 . "$ZD/runtime/lib/core.sh"
 [ -z "$FBINK" ] && FBINK=$_inst_fbink
 storage_mount || die "Failed to mount $SYSTEM_IMG"

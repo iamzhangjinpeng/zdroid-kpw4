@@ -17,6 +17,13 @@ LOG=$SYS/zdroid.log
 START_LOG=$ZD/logs/start.log
 USER_CONF=$SYS/user.conf
 
+# 在 zd_load_conf 之前捕获外部环境变量覆写（用于 CLI 临时开关 LOOP_KMOD=0|1）
+if [ -z "${_ZD_LOOP_ENV_CAPTURED:-}" ]; then
+    LOOP_KMOD_ENV=${LOOP_KMOD:-}
+    LOOP_KMOD_DIRECT_ENV=${LOOP_KMOD_DIRECT:-}
+    _ZD_LOOP_ENV_CAPTURED=1
+fi
+
 # KPW4 固定硬件常量（10 代 moonshine / rex）
 KPW4_W=1072
 KPW4_H=1448
@@ -202,7 +209,150 @@ wifi_restore_iface() {
     echo "{ wan = (${_wn:-0}), wifi = (0) }" | zd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1 || true
 }
 
-# --- 系统盘 loop 挂载与安全卸载（ext4 on vfat）---
+# --- 系统盘 loop / vdloop 挂载与安全卸载（ext4 on vfat）---
+_zd_conf_get() { # key default
+    _cg_v=
+    if [ -f "$ZD/config/zdroid.conf" ]; then
+        _cg_v=$(sed -n "s/^$1=//p" "$ZD/config/zdroid.conf" 2>/dev/null | tail -n 1 \
+            | sed 's/[[:space:]]*#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr -d "\"'")
+    fi
+    echo "${_cg_v:-$2}"
+}
+
+_vd_log() {
+    # stderr：vdloop_attach 通过 stdout 返回设备节点，绝不能污染 stdout
+    t "vdloop: $*" >&2
+    [ "${ZDROID_SHUTDOWN:-0}" != 1 ] && zd_slog "vdloop: $*"
+    [ -d "$W" ] && printf '%s\n' "vdloop: $*" >> "$W/storage.msg" 2>/dev/null || true
+}
+
+# 优先级：环境变量 LOOP_KMOD > $ZD/state/loop-kmod（含熔断自动写 0）> config/zdroid.conf（默认 0）
+vdloop_want() {
+    if [ -n "${LOOP_KMOD_ENV:-}" ]; then
+        echo "$LOOP_KMOD_ENV"
+        return 0
+    fi
+    if [ -r "$ZD/state/loop-kmod" ]; then
+        _vw_s=$(tr -cd '0-9' < "$ZD/state/loop-kmod" 2>/dev/null)
+        case "$_vw_s" in
+            0|1) echo "$_vw_s"; return 0 ;;
+        esac
+    fi
+    _zd_conf_get LOOP_KMOD 0
+}
+
+vdloop_ko() {
+    _vk_r=$(uname -r)
+    _vk_v=$(uname -v)
+    # 1. 优先匹配 uname-v 整行一致的固件套件 extra/<uname -r>/<set>/vdloop.ko
+    for _vk_d in "$ZD/kmod/extra/$_vk_r"/*/; do
+        [ -f "${_vk_d}vdloop.ko" ] || continue
+        _vk_set=$(basename "$_vk_d")
+        _vk_s="$ZD/kmod/$_vk_r/$_vk_set/uname-v"
+        [ -f "$_vk_s" ] || _vk_s="${_vk_d}uname-v"
+        if [ -f "$_vk_s" ]; then
+            while IFS= read -r _vk_line || [ -n "$_vk_line" ]; do
+                [ "$_vk_line" = "$_vk_v" ] && { echo "${_vk_d}vdloop.ko"; return 0; }
+            done < "$_vk_s"
+        fi
+    done
+    # 2. 兼容单文件手动放置 $ZD/kmod/extra/<uname -r>/vdloop.ko（4.1.15 modversions 由内核校验符号 CRC）
+    [ -f "$ZD/kmod/extra/$_vk_r/vdloop.ko" ] && { echo "$ZD/kmod/extra/$_vk_r/vdloop.ko"; return 0; }
+    return 1
+}
+
+vdloop_on() {
+    [ "$(vdloop_want)" = 1 ] || return 1
+    case "$(uname -r)" in 3.0.*|3.10.*|4.1.*) ;; *) return 1 ;; esac
+    grep -q '^vdloop ' /proc/modules 2>/dev/null && return 0
+    _vm_k=$(vdloop_ko) || { _vd_log "no module for $(uname -r) $(uname -v)"; return 1; }
+    insmod "$_vm_k" 2>/dev/null || { _vd_log "insmod ${_vm_k#$ZD/} failed"; return 1; }
+    _vd_log "loaded ${_vm_k#$ZD/}"
+    return 0
+}
+
+# 将镜像绑定到空闲 /dev/loopdN；位于 /mnt/base-us 时按 LOOP_KMOD_DIRECT=1 尝试 Mode 2（直通底层分区，校验失败内核自动降级 Mode 1）
+vdloop_attach() { # img
+    _va_s=
+    for _va_x in /sys/block/loopd[0-9]*; do
+        [ -d "$_va_x" ] || continue
+        [ "$(cat "$_va_x/loop/vd_mode" 2>/dev/null)" = 0 ] && { _va_s=$_va_x; break; }
+    done
+    [ -n "$_va_s" ] || { _vd_log "no free loopd device for $1"; return 1; }
+    _va_d="/dev/${_va_s##*/}"
+    if [ ! -b "$_va_d" ]; then
+        _va_mm=$(cat "$_va_s/dev" 2>/dev/null)
+        [ -n "$_va_mm" ] && mknod "$_va_d" b "${_va_mm%%:*}" "${_va_mm##*:}" 2>/dev/null || true
+    fi
+    [ -b "$_va_d" ] || { _vd_log "cannot create block node $_va_d"; return 1; }
+
+    _va_lo=
+    _va_dir=${LOOP_KMOD_DIRECT_ENV:-$(_zd_conf_get LOOP_KMOD_DIRECT 1)}
+    case "$1" in
+        "$SYS"/*) ;;
+        /mnt/base-us/*)
+            if [ "$_va_dir" = 1 ]; then
+                _va_b=$(awk '$2 == "/mnt/base-us" {print $1}' /proc/mounts | tail -n 1)
+                case "$_va_b" in
+                    /dev/loop/[0-9]*) _va_b="loop${_va_b##*/}" ;;
+                    /dev/loop[0-9]*)  _va_b="${_va_b##*/}" ;;
+                    *) _va_b= ;;
+                esac
+                if [ -n "$_va_b" ]; then
+                    _va_bk=$(cat "/sys/block/$_va_b/loop/backing_file" 2>/dev/null)
+                    _va_of=$(cat "/sys/block/$_va_b/loop/offset" 2>/dev/null)
+                    [ -b "$_va_bk" ] && [ -n "$_va_of" ] && _va_lo="$_va_bk $_va_of"
+                fi
+            fi ;;
+    esac
+    if ! echo "$1${_va_lo:+ $_va_lo}" > "$_va_s/loop/vd_attach" 2>/dev/null; then
+        _vd_log "attach $1 failed: $(dmesg 2>/dev/null | grep vdloop | tail -n 1)"
+        return 1
+    fi
+    echo "$_va_d"
+}
+
+vdloop_mount() { # img dir opts_turbo opts_safe
+    [ "$1" = "$SYSTEM_IMG" ] || return 1
+    [ "$(vdloop_want)" = 1 ] || return 1
+
+    # 连续 2 次以 vdloop 启动均未到达 sys.boot_completed=1：自动熔断关闭并退回标准 loop
+    _vm_p=0
+    if [ -r "$ZD/state/loop-kmod.pending" ]; then
+        _vm_p=$(tr -cd '0-9' < "$ZD/state/loop-kmod.pending" 2>/dev/null || true)
+        _vm_p=${_vm_p:-0}
+    fi
+    if [ "$_vm_p" -ge 2 ] 2>/dev/null; then
+        mkdir -p "$ZD/state" 2>/dev/null || true
+        echo 0 > "$ZD/state/loop-kmod" 2>/dev/null || true
+        rm -f "$ZD/state/loop-kmod.pending" 2>/dev/null || true
+        _vd_log "$_vm_p starts in a row did not finish booting, auto-disabled (state/loop-kmod=0)"
+        return 1
+    fi
+
+    vdloop_on || return 1
+    _vm_d=$(vdloop_attach "$1") || return 1
+    _vm_s="/sys/block/${_vm_d##*/}"
+
+    for _vm_o in "$3" "$4" ""; do
+        if { [ -n "$_vm_o" ] && mount -t ext4 -o "$_vm_o" "$_vm_d" "$2" 2>/dev/null; } \
+           || { [ -z "$_vm_o" ] && mount -t ext4 "$_vm_d" "$2" 2>/dev/null; }; then
+            if [ "${ZD_VDLOOP_TRACK:-0}" = 1 ]; then
+                mkdir -p "$ZD/state" 2>/dev/null || true
+                echo $((_vm_p + 1)) > "$ZD/state/loop-kmod.pending" 2>/dev/null || true
+            fi
+            _vm_mode=$(cat "$_vm_s/loop/vd_mode" 2>/dev/null || echo "?")
+            _vm_ext=$(cut -d' ' -f1 "$_vm_s/loop/vd_extents" 2>/dev/null || echo "?")
+            _vd_log "mounted $2 via ${_vm_d##*/} (mode ${_vm_mode}, ${_vm_ext} extents, opts=${_vm_o:-default})"
+            return 0
+        fi
+    done
+
+    losetup -d "$_vm_d" 2>/dev/null || true
+    _vd_log "mount of $1 via $_vm_d failed, falling back to standard loop"
+    return 1
+}
+
 img_loops() {
     for _b in /sys/block/loop*/loop/backing_file; do
         case "$(cat "$_b" 2>/dev/null || true)" in
@@ -211,8 +361,12 @@ img_loops() {
     done
 }
 loop_dev() {
-    _n=${1#loop}
-    [ -b "/dev/loop$_n" ] && echo "/dev/loop$_n" || echo "/dev/loop/$_n"
+    case "$1" in
+        loopd*) echo "/dev/$1" ;;
+        *)
+            _n=${1#loop}
+            [ -b "/dev/loop$_n" ] && echo "/dev/loop$_n" || echo "/dev/loop/$_n" ;;
+    esac
 }
 
 storage_mount() {
@@ -220,7 +374,7 @@ storage_mount() {
     grep -q " $SYS " /proc/mounts 2>/dev/null && return 0
     mkdir -p "$SYS" "$ZD/logs" 2>/dev/null || true
 
-    # 绝不双挂同一个 ext4 镜像：先尝试解绑残留 loop
+    # 绝不双挂同一个 ext4 镜像：先尝试解绑残留 loop / loopd
     _i=0
     while [ -n "$(img_loops)" ]; do
         for _l in $(img_loops); do losetup -d "$(loop_dev "$_l")" 2>/dev/null || true; done
@@ -240,7 +394,8 @@ storage_mount() {
 
     _opts_turbo="rw,noatime,nodiratime,barrier=0,commit=60"
     _opts_safe="rw,noatime,nodiratime"
-    if mount -t ext4 -o "loop,$_opts_turbo" "$SYSTEM_IMG" "$SYS" 2>/dev/null \
+    if vdloop_mount "$SYSTEM_IMG" "$SYS" "$_opts_turbo" "$_opts_safe" \
+       || mount -t ext4 -o "loop,$_opts_turbo" "$SYSTEM_IMG" "$SYS" 2>/dev/null \
        || mount -t ext4 -o "loop,$_opts_safe" "$SYSTEM_IMG" "$SYS" 2>/dev/null \
        || mount -o loop "$SYSTEM_IMG" "$SYS" 2>/dev/null; then
         for _l in $(img_loops); do
@@ -293,8 +448,14 @@ storage_umount() {
         done
         case "$_dev" in /dev/loop*) losetup -d "$_dev" 2>/dev/null || true ;; esac
     fi
-    for _l in $(img_loops); do
-        losetup -d "$(loop_dev "$_l")" 2>/dev/null || true
+    _di=0
+    while [ -n "$(img_loops)" ] && [ "$_di" -lt 5 ]; do
+        for _l in $(img_loops); do
+            losetup -d "$(loop_dev "$_l")" 2>/dev/null || true
+        done
+        [ -z "$(img_loops)" ] && break
+        _di=$((_di + 1))
+        usleep 200000 2>/dev/null || sleep 1
     done
 }
 
@@ -310,7 +471,10 @@ container_pids() { # [saved_root_id]
     _devs=" "
     for _l in $(img_loops); do
         _d=$(cat "/sys/block/$_l/dev" 2>/dev/null)
-        [ -n "$_d" ] && _devs="$_devs$(( ${_d%%:*} * 256 + ${_d##*:} )) "
+        if [ -n "$_d" ]; then
+            _ma=${_d%%:*}; _mi=${_d##*:}
+            _devs="$_devs$(( (_ma << 8) | (_mi & 255) | ((_mi & ~255) << 12) )) "
+        fi
     done
     [ -n "$_r" ] || [ "$_devs" != " " ] || return 0
     stat -L -c '%d %i %n' /proc/[0-9]*/root 2>/dev/null | awk -v devs="$_devs" -v r="$_r" '

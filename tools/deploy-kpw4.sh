@@ -99,6 +99,20 @@ case "$MODE" in
             chmod 755 "$_dst/bin/vdminipanel" 2>/dev/null || true
             echo "[deploy] updated $_dst/bin/vdminipanel"
         fi
+        # 若本地已放置 vdloop.ko（按套件或单文件），同步到 Kindle 的 kmod/extra/4.1.15-lab126/
+        if [ -d "$REPO/assets/kmod/extra/4.1.15-lab126" ] && [ -d "$_dst/kmod" ]; then
+            _vdsynced=0
+            for _vko in "$REPO/assets/kmod/extra/4.1.15-lab126/vdloop.ko" "$REPO/assets/kmod/extra/4.1.15-lab126"/*/vdloop.ko; do
+                [ -f "$_vko" ] || continue
+                _vrel=${_vko#"$REPO/assets/"}
+                mkdir -p "$_dst/$(dirname "$_vrel")"
+                if ! cmp -s "$_vko" "$_dst/$_vrel" 2>/dev/null; then
+                    cp -f "$_vko" "$_dst/$_vrel"
+                    _vdsynced=$((_vdsynced + 1))
+                fi
+            done
+            [ "$_vdsynced" -gt 0 ] && echo "[deploy] synced $_vdsynced vdloop.ko module(s)"
+        fi
         find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
         echo "[deploy] updated $_dst (previous version backed up to $_bak)" ;;
@@ -113,6 +127,15 @@ case "$MODE" in
             tar --format=ustar -cf - -C "$REPO/assets/bin" vdminipanel \
                 | ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/bin ] && tar -xf - -C /mnt/base-us/zdroid-kpw4/bin && chmod 755 /mnt/base-us/zdroid-kpw4/bin/vdminipanel'
             echo "[deploy] synced bin/vdminipanel"
+        fi
+        if [ -d "$REPO/assets/kmod/extra/4.1.15-lab126" ]; then
+            _vkos=$(cd "$REPO/assets" && find kmod/extra/4.1.15-lab126 -name 'vdloop.ko' 2>/dev/null || true)
+            if [ -n "$_vkos" ]; then
+                # shellcheck disable=SC2086
+                tar --format=ustar -cf - -C "$REPO/assets" $_vkos \
+                    | ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/kmod ] && tar -xf - -C /mnt/base-us/zdroid-kpw4'
+                echo "[deploy] synced vdloop.ko module(s)"
+            fi
         fi
         echo "[deploy] SSH deploy complete. Changes take effect on next restart (or run zdroid-stop.sh && zdroid-start.sh)." ;;
     --rollback-ssh)
