@@ -318,6 +318,10 @@ weread_after_boot() {
                 # 已是 speed-profile：先用 primary.prof 字节数 vs .zd-aot.pb 做 0 秒快筛（无变化绝不启动 profman）；
                 # 1) 磨合期（前 AOT_WARMUP_RUNS=5 次有新热点变化的开机）：每次走 --check-prof true 由 profman 精确去重
                 # 2) 磨合期满后：开机距上次检查满 AOT_BOOT_INTERVAL_D=7 天且档案有变化才例行体检
+                if [ -f "$ZD/.reset-aot-warmup" ]; then
+                    rm -f "$SYS/data/.zd-aot.warmup" "$ZD/.reset-aot-warmup" 2>/dev/null || true
+                    t "weread: reset AOT warmup counter to 0"
+                fi
                 _warmup_max=${AOT_WARMUP_RUNS:-5}
                 _warmup_n=$(cat "$SYS/data/.zd-aot.warmup" 2>/dev/null || echo 0)
                 case "$_warmup_n" in ''|*[!0-9]*) _warmup_n=0 ;; esac
