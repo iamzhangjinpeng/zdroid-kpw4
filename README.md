@@ -9,17 +9,30 @@
 
 ### 已安装 v1.1.3：更新到 v1.1.5
 
-不用重装系统盘，不丢登录和已下的书。相对 v1.1.3：
+不用重装，微信读书的登录和已下的书都还在。第一次安装不要看这段，从下面「一、快速上手」做。
 
-- **vdloop**：感谢上游 [VeraDroid Mini](https://github.com/xyc0677/veradroid-mini) 的 `vdloop`。系统盘默认 Mode 2 直通 eMMC，启动更快，不再定时清页缓存。没有对版模块或挂载失败时，仍走普通 loop。
-- **锁屏书封**：按当前在读的 bookId 取封面，避免锁成另一本书。
-- **单核**：加大 ART 空闲余量，减轻翻页被 GC 打断，并跟上上游的调度优化。
-- **退出**：回到 Kindle 书架时不再长时间写崩溃转储。
-- **桌面**：点应用先出白底「正在打开」。Wi-Fi 显示已关闭、已开启，或连上的网络名（过长会截断）。
+相对 v1.1.3，这一版多了这些：
 
-先在 Kindle 上彻底退出微信读书（书架上的 Stop，或右下角长按），再插 USB。
+- 感谢上游 [VeraDroid Mini](https://github.com/xyc0677/veradroid-mini) 的 **vdloop**。系统盘读得更直接，开机更快。固件 **5.15.1** 和 **5.18.1** 会自动用上。**5.16.10** 和 **5.17.1** 这一包还没有对应文件，开机速度和以前一样，不影响看书。
+- **锁屏封面**按当前正在看的那本书取，不再容易锁成另一本。
+- 翻页时少被系统回收内存打断。
+- 退回 Kindle 书架时，不再花很久写崩溃记录。
+- 桌面点应用，先出白底「正在打开」。Wi-Fi 显示已关闭、已开启，或连上的网络名（太长会截短）。
 
-从本仓库更新（电脑上的 `assets/kmod/extra/` 里已经有 `vdloop.ko`）：
+更新步骤（用鼠标即可）：
+
+1. 在 Kindle 上先彻底退出：书架上的 **Stop**，或正在看书时左下角长按约 2 秒。退回到 Kindle 自己的书架后，再插电脑。
+2. 从 [v1.1.5 发布页](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.1.5) 下载 **Source code (zip)** 和 **`zdroid-kpw4-assets-offline.tar.gz`**，两个都解压。
+   - zip 解开是一个文件夹，里面有 `runtime`、`config`、`entries`、`tools`。
+   - tar.gz 解开是一个 `assets` 文件夹，里面有 `bin`、`kmod`、`rootfs`。
+3. 打开 Kindle 盘符里的 **`zdroid-kpw4`** 文件夹。不要动旁边的 **`zdroid-kpw4-sys.img`**，那是已经装好的系统盘，盖掉就要重装。
+4. 用 zip 里的 `runtime`、`entries`、`tools` 三个文件夹，替换 Kindle 里 `zdroid-kpw4` 下的同名文件夹。`config` 里只覆盖 **`zdroid.conf`** 这一个文件。
+5. 把 `assets/kmod/extra` 放进 Kindle 的 `zdroid-kpw4/kmod/extra`（没有这个文件夹就新建）。再把 `assets/bin/vdminipanel` 覆盖到 `zdroid-kpw4/bin/vdminipanel`。这两个文件分别是更快的挂载方式和锁屏封面，漏了书还能看，只是新功能不生效。
+6. 若 Kindle 的 `documents` 里已经有 `ZDroid-WeRead.sh`、`ZDroid-Diag.sh`，用 zip 里 `entries` 下的同名文件盖上去。
+7. 安全弹出，拔线，点书架上的 **ZDroid WeRead**。
+8. 5.15.1 / 5.18.1：打开 `zdroid-kpw4/logs/start.log`，有 `vdloop: mounted` 和 `mode 2` 就说明生效了。另外两个固件没有这行是正常的。想改回以前的挂载方式，在 `zdroid-kpw4/state/loop-kmod` 里写入 `0`。
+
+如果你本来就在这台电脑上用 git 更新，并且 `assets/kmod/extra/` 里已经有 `vdloop.ko`，可以改用：
 
 ```sh
 git checkout main
@@ -27,9 +40,7 @@ git pull
 sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ```
 
-从 Release 页面更新：下载 **v1.1.5** 的源码和 **`zdroid-kpw4-assets-offline.tar.gz`**。用源码里的 `runtime`、`config`、`entries`、`tools` 覆盖 Kindle 上的 `zdroid-kpw4/`。把底座包里的 `assets/kmod/extra` 合并进 `zdroid-kpw4/kmod/extra/`（v1.1.3 的底座包没有 `vdloop.ko`）。`assets/bin/vdminipanel` 也换成这一包里的。不要覆盖系统镜像。
-
-安全弹出后，点书架上的 **ZDroid WeRead**。`zdroid-kpw4/logs/start.log` 里应有 `vdloop: mounted ... mode 2`。没有对版模块或挂载失败时，仍走普通 loop。Mode 2 时不再定时清页缓存。若要关回普通 loop，在 `zdroid-kpw4/state/loop-kmod` 里写入 `0`（热更新不会覆盖这个文件）。连续两次冷启动都没进到微信读书，脚本也会自己写成 `0`；确认机器正常后删掉该文件，下次又会按默认打开。
+只克隆仓库、没有解压过底座包的话，这条命令不会带上 `vdloop.ko`，请改用上面的鼠标步骤。
 
 ![Kindle Paperwhite 4 书架脚本封面效果](docs/images/bookshelf-icons.png)
 
