@@ -163,7 +163,7 @@ public class HomeActivity extends Activity {
         LinearLayout leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
         TextView brand = new TextView(this);
-        brand.setText("书架");
+        brand.setText("应用");
         brand.setTextColor(0xFF111111);
         brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
