@@ -158,6 +158,11 @@ mkdir -p "$ZD/bin" "$ZD/kmod" "$ZD/config" "$ZD/runtime/lib" "$ZD/entries" "$ZD/
 
 cp -rf "$ASSETS_DIR/bin/." "$ZD/bin/" || die "Failed to copy assets/bin"
 cp -rf "$ASSETS_DIR/kmod/." "$ZD/kmod/" || die "Failed to copy assets/kmod"
+# 底座包里的 veradroid-epd 是上游旧文件。本仓库的先画页、再等 600ms 全刷在 prebuilt 里，有就盖上去。
+if [ -f "$SRC_DIR/prebuilt/kpw4/veradroid-epd" ]; then
+    cp -f "$SRC_DIR/prebuilt/kpw4/veradroid-epd" "$ZD/bin/veradroid-epd" || die "Failed to copy prebuilt veradroid-epd"
+    say "Installed prebuilt veradroid-epd"
+fi
 chmod 755 "$ZD/bin/"* 2>/dev/null || true
 chmod 644 "$ZD/bin/hwcomposer.kindle.so" "$ZD/bin/libvdshim.so" 2>/dev/null || true
 

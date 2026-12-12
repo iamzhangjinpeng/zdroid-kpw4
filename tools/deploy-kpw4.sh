@@ -61,8 +61,9 @@ case "$MODE" in
             || { echo "Error: incomplete assets/ under $REPO (extract release tarball or run prepare-assets.sh first)"; exit 1; }
         _dst="$TARGET/zdroid-kpw4-src"
         mkdir -p "$_dst" "$TARGET/zdroid-apks" "$TARGET/documents"
-        rm -rf "$_dst/runtime" "$_dst/config" "$_dst/entries" "$_dst/installer" "$_dst/tools" "$_dst/assets"
+        rm -rf "$_dst/runtime" "$_dst/config" "$_dst/entries" "$_dst/installer" "$_dst/tools" "$_dst/assets" "$_dst/prebuilt"
         cp -R "$REPO/runtime" "$REPO/config" "$REPO/entries" "$REPO/installer" "$REPO/tools" "$REPO/assets" "$REPO/LICENSE" "$_dst/"
+        [ -d "$REPO/prebuilt" ] && cp -R "$REPO/prebuilt" "$_dst/prebuilt"
         cp -f "$REPO/entries/ZDroid-Install.sh" "$TARGET/documents/ZDroid-Install.sh"
         find "$_dst" -name '._*' -delete 2>/dev/null || true
         rm -f "$TARGET/documents/._ZDroid-"* 2>/dev/null || true
@@ -99,6 +100,13 @@ case "$MODE" in
             chmod 755 "$_dst/bin/vdminipanel" 2>/dev/null || true
             echo "[deploy] updated $_dst/bin/vdminipanel"
         fi
+        if [ -f "$REPO/prebuilt/kpw4/veradroid-epd" ] && [ -d "$_dst/bin" ] \
+            && ! cmp -s "$REPO/prebuilt/kpw4/veradroid-epd" "$_dst/bin/veradroid-epd" 2>/dev/null; then
+            [ -f "$_dst/bin/veradroid-epd" ] && cp -f "$_dst/bin/veradroid-epd" "$_bak/veradroid-epd" 2>/dev/null || true
+            cp -f "$REPO/prebuilt/kpw4/veradroid-epd" "$_dst/bin/veradroid-epd"
+            chmod 755 "$_dst/bin/veradroid-epd" 2>/dev/null || true
+            echo "[deploy] updated $_dst/bin/veradroid-epd"
+        fi
         # 若本地已放置 vdloop.ko（按套件或单文件），同步到 Kindle 的 kmod/extra/4.1.15-lab126/
         if [ -d "$REPO/assets/kmod/extra/4.1.15-lab126" ] && [ -d "$_dst/kmod" ]; then
             _vdsynced=0
@@ -127,6 +135,11 @@ case "$MODE" in
             tar --format=ustar -cf - -C "$REPO/assets/bin" vdminipanel \
                 | ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/bin ] && tar -xf - -C /mnt/base-us/zdroid-kpw4/bin && chmod 755 /mnt/base-us/zdroid-kpw4/bin/vdminipanel'
             echo "[deploy] synced bin/vdminipanel"
+        fi
+        if [ -f "$REPO/prebuilt/kpw4/veradroid-epd" ]; then
+            tar --format=ustar -cf - -C "$REPO/prebuilt/kpw4" veradroid-epd \
+                | ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4/bin ] && tar -xf - -C /mnt/base-us/zdroid-kpw4/bin && chmod 755 /mnt/base-us/zdroid-kpw4/bin/veradroid-epd'
+            echo "[deploy] synced bin/veradroid-epd"
         fi
         if [ -d "$REPO/assets/kmod/extra/4.1.15-lab126" ]; then
             _vkos=$(cd "$REPO/assets" && find kmod/extra/4.1.15-lab126 -name 'vdloop.ko' 2>/dev/null || true)
