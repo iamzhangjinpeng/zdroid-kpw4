@@ -1,16 +1,19 @@
-# KPW4 (kernel 4.1.15, i.MX6SLL) uses this image too. Do not pass -mfpu=neon: that core has none.
+# KPW4 (kernel 4.1.15, i.MX6SLL) uses this image too. veradroid-epd is built with -mfpu=neon.
 # Cross compiler for the host programs on old Kindles (3.0.35 kernel: PW2 / PW3 / Oasis 1/2 / Voyage / basic 2014-2016).
 # Ubuntu 16.04's glibc (vdcross) needs kernel >= 3.2: its static binaries crash at startup on 3.0.35
 # (seen on the PW3 emulator). Ubuntu 14.04's glibc 2.19 is built for kernel >= 2.6.32, but its gcc 4.8 is too
 # old for FBInk (__auto_type). So: gcc 5 from 16.04, C library (headers, crt, libc.a) from 14.04.
 FROM ubuntu:14.04 AS oldlibc
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends libc6-dev-armhf-cross linux-libc-dev-armhf-cross \
+RUN sed -i 's/archive.ubuntu.com/old-releases.ubuntu.com/g; s/security.ubuntu.com/old-releases.ubuntu.com/g' /etc/apt/sources.list \
+ && apt-get update && apt-get install -y --no-install-recommends libc6-dev-armhf-cross linux-libc-dev-armhf-cross \
  && rm -rf /var/lib/apt/lists/*
 
 FROM ubuntu:16.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross make file \
+RUN sed -i 's/archive.ubuntu.com/old-releases.ubuntu.com/g; s/security.ubuntu.com/old-releases.ubuntu.com/g' /etc/apt/sources.list \
+ && apt-get update && apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross make file \
+    autoconf automake libtool pkg-config \
  && rm -rf /var/lib/apt/lists/*
 RUN rm -rf /usr/arm-linux-gnueabihf/include /usr/arm-linux-gnueabihf/lib
 COPY --from=oldlibc /usr/arm-linux-gnueabihf/include /usr/arm-linux-gnueabihf/include

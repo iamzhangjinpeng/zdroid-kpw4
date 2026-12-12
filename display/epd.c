@@ -123,8 +123,8 @@
  *
  * Build (armhf, static):
  *     arm-linux-gnueabihf-gcc -O2 -static -pthread -march=armv7-a -mfpu=neon -I FBInk epd.c FBInk/Release/libfbink.a -lm -o veradroid-epd
- *     (-mfpu=neon turns on the NEON gray conversion. KPW4 i.MX6SLL has no NEON: use
- *      tools/cross/build-epd-kpw4.sh, which passes -mfpu=vfpv3-d16 so the C loop is compiled instead.)
+ *     (-mfpu=neon turns on the NEON gray conversion. The KPW4 binary uses that path;
+ *      tools/cross/build-epd-kpw4.sh passes -mfpu=neon.)
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -230,9 +230,10 @@ static int flip_gap_ms = 600;
 static const int page_pct = 35;   /* a frame whose visible change covers this share of the screen is a page turn */
 static long long last_big_ms = -100000;
 /* When the count is reached the page is drawn with its normal waveform first. page_flash_due asks the main loop to
-   queue one full flash after the picture has been still for flash_quiet_ms. A newer page is drawn immediately and
-   the flash moves onto that page; it is not forced while pages are still arriving. */
+   queue one full flash after page_flash_wait_ms. That wait is for the partial waveform to finish on the panel,
+   not for the reader to finish the page. A newer page is drawn immediately and the flash moves onto it. */
 static int flash_quiet_ms = 180, flash_max_ms = 1200;
+static int page_flash_wait_ms = 600;   /* KPW4 partial page turn often outlasts the 180 ms still-window */
 static int page_flash_due = 0;
 static long long flash_t0 = 0;           /* when the flip that reached the count began */
 /* Adaptive settle (SETTLE2 <ms>, --settle-first): the settle merging used to wait settle_ms (KFB_SETTLE, 40..120) for
@@ -3229,7 +3230,7 @@ static void arm_page_flash(int *held_page, int *held_mode, int *held_why,
     int wait_ms;
     if (!page_flash_due) return;
     page_flash_due = 0;
-    wait_ms = flash_quiet_ms;
+    wait_ms = page_flash_wait_ms;
     if (flash_max_ms > 0 && wait_ms > flash_max_ms) wait_ms = flash_max_ms;
     *held_page = page;
     *held_mode = M_FULL;
