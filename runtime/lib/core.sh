@@ -109,14 +109,14 @@ zd_slog() {
     echo "[$(date '+%F %T') up=$_up] $*" >> "$START_LOG" 2>/dev/null || true
 }
 
-# 字提示上方的阅读画。图画进缓冲时不刷新，字也先不刷新，最后整屏刷一次。
-# 任何一步失败就退回原来的只画字，调用处的流程不变。
+# 字提示上方的阅读画。图画进缓冲时不刷新，字也先不刷新，最后用 -s 整屏刷一次。
+# --refresh 后面只能跟矩形，不能写 wfm=。任何一步失败就退回原来的只画字。
 zd_splash_fb() { # text px
     _zdsa_art=$ZD/runtime/splash/reading.png
     if [ -f "$_zdsa_art" ] \
         && "$FBINK" -q -c --norefresh -g "file=$_zdsa_art,w=320,h=200,halign=center,y=240" >/dev/null 2>&1 \
         && "$FBINK" -q --norefresh -m -t "regular=$KFONT,px=$2,top=500" "$1" >/dev/null 2>&1 \
-        && "$FBINK" -q --refresh wfm=auto >/dev/null 2>&1; then
+        && "$FBINK" -q -s >/dev/null 2>&1; then
         return 0
     fi
     "$FBINK" -q -c -m -M -t "regular=$KFONT,px=$2" "$1" >/dev/null 2>&1
