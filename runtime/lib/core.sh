@@ -109,13 +109,21 @@ zd_slog() {
     echo "[$(date '+%F %T') up=$_up] $*" >> "$START_LOG" 2>/dev/null || true
 }
 
-# 字提示上方的阅读画。图画进缓冲时不刷新，字也先不刷新，最后用 -s 整屏刷一次。
+# 字提示上方的阅读画。图和字先画进缓冲，再按整块高度在屏幕上上下居中，最后用 -s 刷一次。
 # --refresh 后面只能跟矩形，不能写 wfm=。任何一步失败就退回原来的只画字。
 zd_splash_fb() { # text px
     _zdsa_art=$ZD/runtime/splash/reading.png
+    _zdsa_gap=56
+    _zdsa_ih=200
+    _zdsa_fit=$("$FBINK" -l -m -t "regular=$KFONT,px=$2,compute" "$1" 2>/dev/null) || _zdsa_fit=
+    _zdsa_bh=$(printf '%s' "$_zdsa_fit" | sed -n 's/.*bbox_height=\([0-9]*\).*/\1/p')
+    [ -n "$_zdsa_bh" ] || _zdsa_bh=$2
+    _zdsa_y=$(( (KPW4_H - _zdsa_ih - _zdsa_gap - _zdsa_bh) / 2 ))
+    [ "$_zdsa_y" -lt 0 ] && _zdsa_y=0
+    _zdsa_top=$((_zdsa_y + _zdsa_ih + _zdsa_gap))
     if [ -f "$_zdsa_art" ] \
-        && "$FBINK" -q -c --norefresh -g "file=$_zdsa_art,w=320,h=200,halign=center,y=240" >/dev/null 2>&1 \
-        && "$FBINK" -q --norefresh -m -t "regular=$KFONT,px=$2,top=500" "$1" >/dev/null 2>&1 \
+        && "$FBINK" -q -c --norefresh -g "file=$_zdsa_art,w=320,h=$_zdsa_ih,halign=center,y=$_zdsa_y" >/dev/null 2>&1 \
+        && "$FBINK" -q --norefresh -m -t "regular=$KFONT,px=$2,top=$_zdsa_top" "$1" >/dev/null 2>&1 \
         && "$FBINK" -q -s >/dev/null 2>&1; then
         return 0
     fi
