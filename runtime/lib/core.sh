@@ -109,9 +109,22 @@ zd_slog() {
     echo "[$(date '+%F %T') up=$_up] $*" >> "$START_LOG" 2>/dev/null || true
 }
 
+# 字提示上方的阅读画。图画进缓冲时不刷新，字也先不刷新，最后整屏刷一次。
+# 任何一步失败就退回原来的只画字，调用处的流程不变。
+zd_splash_fb() { # text px
+    _zdsa_art=$ZD/runtime/splash/reading.png
+    if [ -f "$_zdsa_art" ] \
+        && "$FBINK" -q -c --norefresh -g "file=$_zdsa_art,w=320,h=200,halign=center,y=240" >/dev/null 2>&1 \
+        && "$FBINK" -q --norefresh -m -t "regular=$KFONT,px=$2,top=500" "$1" >/dev/null 2>&1 \
+        && "$FBINK" -q --refresh wfm=auto >/dev/null 2>&1; then
+        return 0
+    fi
+    "$FBINK" -q -c -m -M -t "regular=$KFONT,px=$2" "$1" >/dev/null 2>&1
+}
+
 zd_splash() { # text [px]
     if [ -x "$FBINK" ] && [ -n "$KFONT" ]; then
-        "$FBINK" -q -c -m -M -t "regular=$KFONT,px=${2:-40}" "$1" 2>/dev/null && return 0
+        zd_splash_fb "$1" "${2:-40}" && return 0
     fi
     command -v eips >/dev/null 2>&1 && { eips -c >/dev/null 2>&1; eips 1 3 "$1" >/dev/null 2>&1; }
     return 0
@@ -123,11 +136,11 @@ zd_notice() { # zh en [sec]
     _s=${3:-10}; _i=0
     while :; do
         if [ -x "$FBINK" ] && [ -n "$KFONT" ]; then
-            "$FBINK" -q -c -m -M -t "regular=$KFONT,px=34" "$1
+            zd_splash_fb "$1
 
 $2
 
-log: zdroid-kpw4/logs/start.log" 2>/dev/null || true
+log: zdroid-kpw4/logs/start.log" 34 || true
         else
             eips -c >/dev/null 2>&1 || true
             eips 1 3 "ZDroid: $2" >/dev/null 2>&1 || true
