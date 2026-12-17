@@ -189,7 +189,7 @@ rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W
       "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
       "$W/lastinput" "$W/lastpoke" "$W/touchtrace.on" "$W/touchtrace.last" "$W/touchtrace.log" "$W/ui.ready" \
       "$W/dedup.dio_skip" "$W/storage.msg" "$W/wcover.out" "$W/wcover.stuck" \
-      "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/installing" \
+      "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/aot.next" "$W/installing" \
       "$W/hosts" "$W/cmdline" "$W/gestures" "$W/inject" "$W/weread.act" "$W/fb0.rotate.orig" "$W/epd.log" \
       "$W/input.log" "$W/input.err" "$W/vdmemd.log" "$W/vdmemd.restarts" "$W/minipanel.log" "$W/shutw.log"
 

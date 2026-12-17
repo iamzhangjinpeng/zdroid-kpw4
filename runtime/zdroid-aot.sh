@@ -82,17 +82,23 @@ case "$MODE" in
                 t "aot(auto): already $_cur_f, skipping to avoid downgrade"
                 exit 0 ;;
         esac
-        _now=$(date +%s 2>/dev/null || echo 0); _now=${_now:-0}
-        _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0); _last=${_last:-0}
+        _now=$(date +%s 2>/dev/null || echo 0)
+        case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+        _last=$(cat "$SYS/data/.zd-aot.ts" 2>/dev/null || echo 0)
+        case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
         _cur_pb=$(profile_bytes); _cur_pb=${_cur_pb:-0}
         _last_pb=$(cat "$SYS/data/.zd-aot.pb" 2>/dev/null || echo 0)
         case "$_last_pb" in ''|*[!0-9]*) _last_pb=0 ;; esac
         _int_s=$(( ${AOT_BOOT_INTERVAL_D:-7} * 86400 ))
         [ "$_int_s" -le 0 ] 2>/dev/null && _int_s=604800
         if [ "$_cur_f" = speed-profile ]; then
-            # 已是 speed-profile：至少间隔 7 天且时钟有效才进入充电空闲等待（档案变化在 SIGUSR1 刷盘后再比对）
-            if [ "$_now" -lt 1700000000 ] 2>/dev/null || [ $((_now - _last)) -lt "$_int_s" ] 2>/dev/null; then
-                : > "$W/aot.done" 2>/dev/null || true
+            # 已是 speed-profile：至少间隔 7 天且时钟有效才进入充电空闲等待（写 $W/aot.next 到期时间而非永久 aot.done，
+            # 既避免充电时每 60s 重复 fork，又能让长会话跨过第 7 天后自动恢复触发）
+            if [ "$_now" -lt 1700000000 ] 2>/dev/null || [ "$_last" -gt "$_now" ] 2>/dev/null; then
+                echo $((_now + 3600)) > "$W/aot.next" 2>/dev/null || true
+                exit 0
+            elif [ $((_now - _last)) -lt "$_int_s" ] 2>/dev/null; then
+                echo $((_last + _int_s)) > "$W/aot.next" 2>/dev/null || true
                 exit 0
             fi
         fi
@@ -122,6 +128,7 @@ case "$MODE" in
             exit 0
         fi
         if [ "$_cur_f" = speed-profile ] && [ "$_pb" -eq "$_last_pb" ] 2>/dev/null; then
+            rm -f "$W/aot.next" 2>/dev/null || true
             : > "$W/aot.done" 2>/dev/null || true
             t "aot(auto): profile unchanged (${_pb}B), skipping"
             exit 0
@@ -194,6 +201,7 @@ if [ "$_aot_rc" -eq 0 ] && [ "$_aot_bad" -eq 0 ] && [ "$_after" = "$TARGET_FILTE
     fi
     date +%s > "$SYS/data/.zd-aot.ts" 2>/dev/null || true
     echo "$_save_pb" > "$SYS/data/.zd-aot.pb" 2>/dev/null || true
+    rm -f "$W/aot.next" 2>/dev/null || true
     : > "$W/aot.done" 2>/dev/null || true
     if [ "$FORCE_FLAG" != "-f" ] && [ "$_dt" -le 15 ]; then
         t "aot($MODE): profman skipped in ${_dt}s (no significant new hotspots, prof=${_after_pb}B, saved=${_save_pb}B)"

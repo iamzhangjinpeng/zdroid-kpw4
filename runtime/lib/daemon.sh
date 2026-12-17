@@ -423,7 +423,13 @@ watchdog_loop() {
 
         # 充电且空闲时自动触发微信读书热点 AOT（满 7 天 + --check-prof true 去重，推迟时下轮自动重试）
         if [ "${AOT_ON_CHARGE:-1}" = 1 ] && [ ! -f "$W/aot.done" ] && ! alive "$W/aot.pid"; then
-            if [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -cd '0-9')" = 1 ]; then
+            _aot_due=1
+            if [ -f "$W/aot.next" ]; then
+                read -r _aot_next < "$W/aot.next" 2>/dev/null || _aot_next=0
+                case "$_aot_next" in ''|*[!0-9]*) _aot_next=0 ;; esac
+                [ "$_aot_next" -gt 0 ] && [ "$(date +%s 2>/dev/null || echo 0)" -lt "$_aot_next" ] 2>/dev/null && _aot_due=0
+            fi
+            if [ "$_aot_due" = 1 ] && [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -cd '0-9')" = 1 ]; then
                 ( ZD="$ZD" sh "$ZD/runtime/zdroid-aot.sh" auto ) </dev/null >>"$LOG" 2>&1 &
             fi
         fi
