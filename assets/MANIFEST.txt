@@ -3,12 +3,13 @@
 #
 # Sources:
 #   - assets/bin/*  : veradroid-mini-legacy-0.1.0.tar.gz (build 0.4.32, 2026-12-07)
+#   - assets/bin/hwcomposer.kindle.so : upstream veradroid-mini-boot.tgz build 0.4.80 (2026-12-16; NEON fused Y8 dirty-diff + dim NEON + fb.lock)
 #   - assets/bin/vdminipanel : upstream veradroid-mini-boot.tgz build 0.4.61 (2026-12-10; WeRead cover #117 wrong-book fix)
 #   - assets/kmod/* : veradroid-mini-legacy-0.1.0.tar.gz (KPW4 4.1.15-lab126 sets only: pw4-5151/5161001/5171003/5181 + extra zram.ko)
 #   - assets/rootfs/kpw4-rootfs.tar.gz : VeraDroid-Offline-Legacy.zip -> veradroid-legacy-0.9.5.tar.gz (Cortex-A9 512MB ext4, ro.vd.oec=2)
 
 84216ec3b389256a16a3994c264a3ee0ad0d8e30471f20f13f1e643bc7e13621  bin/fbink
-ee42fd4e075bed7e9def015ed7f44ebb2a60d0cbde8a79a4f4766543987a7d0a  bin/hwcomposer.kindle.so
+9a66ce9f9228a64dc90a437b1ba3556f026788ecdf58b5f0af0a54f3148db6d9  bin/hwcomposer.kindle.so
 e74268b72535db261a41444925b3c055352f1192085e588918f6fa941ca8836e  bin/libvdshim.so
 252906b65916c883fdce1a774eb9ac4209fa57a6c634c7167e25b9e1f72b63c9  bin/netd-hostnet
 0e60a5a8e8f2a19ab824d23928d9d89e9beee98209275514e5ac414287f59144  bin/pivot_init

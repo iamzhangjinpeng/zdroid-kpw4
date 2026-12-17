@@ -54,15 +54,38 @@ screensaver_show() {
         _wc_root="$SYS"
         _wc_pid=$(cat "$W/pid" 2>/dev/null || true)
         [ -n "$_wc_pid" ] && [ -d "/proc/$_wc_pid/root/data" ] && _wc_root="/proc/$_wc_pid/root"
-        # 记录命中的 bookid / 封面路径（上游 0.4.61 的 vdminipanel 会在 stdout 输出），便于核对“封面是否是当前在读的书”
-        _wc_rc=0
-        _wc_out=$(zd_timeout 4 "$ZD/bin/vdminipanel" cover --root "$_wc_root" --fallback-root "$SYS" --fb 2>&1) || _wc_rc=$?
-        _wc_out=$(printf '%s' "$_wc_out" | tr '\n' ' ' | cut -c1-200)
-        if [ "$_wc_rc" = 0 ]; then
-            t "sleep: drew WeRead book cover screensaver ($_wc_out)"
-            return 0
+        if [ -f "$W/wcover.stuck" ]; then
+            t "sleep: weread cover skipped (hung earlier this boot), fallback to default screensaver"
+        else
+            # 后台绘制并独立计时 4s（不依赖 busybox timeout、也不占管道）：即使卡在内核态也能立刻放行 sleep_watch，防锁屏后按电源键无响应
+            _wc_of="$W/wcover.out"
+            "$ZD/bin/vdminipanel" cover --root "$_wc_root" --fallback-root "$SYS" --fb > "$_wc_of" 2>&1 </dev/null &
+            _wc_p=$!
+            _wc_k=0
+            _wc_rc=
+            while kill -0 "$_wc_p" 2>/dev/null; do
+                case "$(awk '/^State:/{print $2; exit}' "/proc/$_wc_p/status" 2>/dev/null)" in Z*) break ;; esac
+                if [ "$_wc_k" -ge 40 ]; then
+                    kill -9 "$_wc_p" 2>/dev/null || true
+                    _wc_rc=124
+                    : > "$W/wcover.stuck" 2>/dev/null || true
+                    t "sleep: weread cover timed out (>4s), killed and disabled cover until next start"
+                    break
+                fi
+                if usleep 100000 2>/dev/null; then _wc_k=$((_wc_k + 1)); else sleep 1; _wc_k=$((_wc_k + 10)); fi
+            done
+            if [ -z "$_wc_rc" ]; then
+                wait "$_wc_p" 2>/dev/null
+                _wc_rc=$?
+            fi
+            _wc_out=$(head -c 200 "$_wc_of" 2>/dev/null | tr '\n' ' ')
+            rm -f "$_wc_of" 2>/dev/null || true
+            if [ "$_wc_rc" = 0 ]; then
+                t "sleep: drew WeRead book cover screensaver ($_wc_out)"
+                return 0
+            fi
+            [ "$_wc_rc" = 124 ] || t "sleep: weread cover skipped (rc=$_wc_rc $_wc_out), fallback to default screensaver"
         fi
-        t "sleep: weread cover skipped (rc=$_wc_rc $_wc_out), fallback to default screensaver"
     fi
     _img=
     for _f in "$ZD/screensaver"/*.png "$ZD/screensaver"/*.jpg "$ZD/screensaver"/*.jpeg /usr/share/blanket/screensaver/bg_ss*.png; do
