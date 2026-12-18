@@ -212,6 +212,56 @@ if [ -n "$SHUT" ]; then
     exit 0
 fi
 
+save_exit_ui_snapshot() {
+    [ -d "$ZD/logs" ] || return 0
+    {
+        echo "== exit-ui snapshot at $(date '+%F %T') =="
+        echo "uptime=$(cat /proc/uptime 2>/dev/null || echo ?) mode=${KINDLE_UI:-freeze} fw_was_paused=${_fw_was_paused:-?}"
+        echo
+        echo "--- memory ---"
+        free -m 2>/dev/null || grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree' /proc/meminfo 2>/dev/null || true
+        echo
+        echo "--- upstart services ---"
+        for _s in framework kppmainapp stackdumpd pillow awesome volumd mtp; do
+            _st=$(zd_timeout 2 initctl status "$_s" 2>/dev/null || true)
+            [ -n "$_st" ] && echo "  $_st"
+        done
+        echo
+        echo "--- processes ---"
+        for _p in KPPMainApp cvm awesome chromium Xorg lipc-daemon stackdumpd; do
+            _pids=$(pidof "$_p" 2>/dev/null || true)
+            printf "  %-12s %s\n" "$_p:" "${_pids:--}"
+        done
+        echo
+        echo "--- process details ---"
+        ( ps axw 2>/dev/null || ps -ef 2>/dev/null || ps w 2>/dev/null || ps 2>/dev/null ) \
+            | grep -iE 'kpp|chromium|pillow|awesome|cvm|xorg|stackdump' \
+            | grep -v grep | head -n 40 || true
+        echo
+        echo "--- lipc ---"
+        echo "  KPPMainApp:       $(zd_timeout 2 lipc-probe com.lab126.KPPMainApp 2>/dev/null || echo fail)"
+        echo "  pillow:           $(zd_timeout 2 lipc-probe com.lab126.pillow 2>/dev/null || echo fail)"
+        echo "  activeApp:        $(zd_timeout 2 lipc-get-prop -s com.lab126.appmgrd activeApp 2>/dev/null || echo fail)"
+        echo "  frameworkStarted: $(zd_timeout 2 lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null || echo fail)"
+        echo "  powerd.state:     $(zd_timeout 2 lipc-get-prop com.lab126.powerd state 2>/dev/null || echo fail)"
+        if command -v xwininfo >/dev/null 2>&1; then
+            echo
+            echo "--- xwininfo -root -tree (top 80) ---"
+            ( export DISPLAY=:0; zd_timeout 3 xwininfo -root -tree 2>/dev/null ) | head -n 80 || true
+        fi
+        if [ -r /var/log/messages ]; then
+            echo
+            echo "--- /var/log/messages (filtered tail) ---"
+            tail -n 2000 /var/log/messages 2>/dev/null \
+                | grep -iE 'kpp|pillow|appmgrd|awesome|chromium|cvm|stackdump|oom|killed|segfault|framework|xorg' \
+                | tail -n 120 || true
+            echo
+            echo "--- /var/log/messages (raw last 30) ---"
+            tail -n 30 /var/log/messages 2>/dev/null || true
+        fi
+    } > "$ZD/logs/last-exit-ui.log" 2>/dev/null || true
+}
+
 if [ -z "$STALE" ] && [ -z "$RS" ]; then
     framework_start
     userstore_check stop
@@ -222,6 +272,8 @@ if [ -z "$STALE" ] && [ -z "$RS" ]; then
         DISPLAY=:0 xrefresh 2>/dev/null || true
     fi
     [ -d "$ZD/logs" ] && [ -f /tmp/zdroid-kpw4-stop.log ] && tail -n 80 /tmp/zdroid-kpw4-stop.log > "$ZD/logs/stop.log" 2>/dev/null || true
+    save_exit_ui_snapshot
+    sync 2>/dev/null || true
 fi
 
 exit 0

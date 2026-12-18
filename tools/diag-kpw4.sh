@@ -148,6 +148,7 @@ fi
     dump_file "12. Host last-run.log" "$ZD/logs/last-run.log" 100
     dump_file "13. Stop log" "/tmp/zdroid-kpw4-stop.log" 60
     dump_file "13b. Saved stop log" "$ZD/logs/stop.log" 60
+    dump_file "13c. Last exit UI snapshot" "$ZD/logs/last-exit-ui.log" 350
     # 运行中优先读 tmpfs；Stop 后看 last-run 里的 touchtrace 段
     dump_file "14. Touchtrace (live tmpfs)" "$W/touchtrace.log" 80
     dump_file "15. EPD bridge log" "$W/epd.log" 80
