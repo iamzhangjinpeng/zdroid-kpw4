@@ -16,17 +16,21 @@ esac
 umask 022
 ZD=${ZD:-$(cd "$(dirname "$0")/.." && pwd)}
 . "$ZD/runtime/lib/core.sh"
-. "$ZD/runtime/lib/kpw4_tune.sh"
-. "$ZD/runtime/lib/kindle_ui.sh"
-. "$ZD/runtime/lib/container.sh"
-. "$ZD/runtime/lib/weread.sh"
-. "$ZD/runtime/lib/sleep.sh"
-. "$ZD/runtime/lib/daemon.sh"
 
 mkdir -p "$W" "$ZD/logs" 2>/dev/null || true
 
+load_runtime_libs() {
+    . "$ZD/runtime/lib/kpw4_tune.sh"
+    . "$ZD/runtime/lib/kindle_ui.sh"
+    . "$ZD/runtime/lib/container.sh"
+    . "$ZD/runtime/lib/weread.sh"
+    . "$ZD/runtime/lib/sleep.sh"
+    . "$ZD/runtime/lib/daemon.sh"
+}
+
 # 阶段二：unshare -m 内部入口
 if [ "$1" = "--in-chroot" ]; then
+    load_runtime_libs
     zd_load_conf
     container_run_in_ns "$2" "$3"
     exit 1
@@ -34,6 +38,7 @@ fi
 
 # 兜底返回 Kindle 入口（由 zdroid-action.sh 8 秒超时触发）
 if [ "$1" = "--exit" ]; then
+    load_runtime_libs
     zd_load_conf
     ( : >>"$LOG" ) 2>/dev/null && exec >>"$LOG" 2>&1
     t "start(--exit): direct return to kindle (pid $$)"
@@ -54,18 +59,53 @@ if kindle_shutting_down; then
     exit 0
 fi
 
-# 脱离书架启动器进程组与会话，避免被 Kindle 框架回收
+# 脱离书架启动器进程组与会话，避免被 Kindle 框架回收；脱离前先出首屏图案与文字，消除挂载/停框架前的空白等待
 if [ -z "${ZDROID_DETACHED:-}" ]; then
     echo 0 > /proc/$$/oom_score_adj 2>/dev/null || true
     zd_slog "launch requested pid=$$"
+    _sp0=$(cat /tmp/zdroid-kpw4-stop.pid 2>/dev/null)
+    _p0=$(cat "$W/pid" 2>/dev/null)
+    if ! { [ -n "$_sp0" ] && kill -0 "$_sp0" 2>/dev/null; } \
+       && [ ! -d "$W/starting" ] && [ ! -d "$W/thawing" ] \
+       && ! { [ -n "$_p0" ] && kill -0 "$_p0" 2>/dev/null && [ ! -f "$W/frozen" ]; }; then
+        _es_now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+        _es_prev=$(cat "$W/fw/early_screen" 2>/dev/null || true)
+        _es_recent=0
+        case "$_es_now" in ''|*[!0-9]*) _es_now=0 ;; esac
+        case "$_es_prev" in ''|*[!0-9]*) _es_prev= ;; esac
+        if [ -n "$_es_prev" ] && [ "$_es_now" -ge "$_es_prev" ] && [ $((_es_now - _es_prev)) -lt 15 ]; then
+            _es_recent=1
+        fi
+        if [ "$_es_recent" = 0 ]; then
+            if [ ! -f "$W/fw/paused" ]; then
+                mkdir -p "$W/fw" 2>/dev/null || true
+                _es_s=$(cat /sys/class/graphics/fb0/stride 2>/dev/null)
+                _es_y=$(cut -d, -f2 /sys/class/graphics/fb0/pan 2>/dev/null)
+                _es_r=$(sed -n 's/.*x\([0-9]*\)p.*/\1/p' /sys/class/graphics/fb0/modes 2>/dev/null | head -n 1)
+                if [ -n "$_es_s" ] && [ -n "$_es_r" ]; then
+                    echo "$_es_s ${_es_y:-0} $_es_r" > "$W/fw/geom"
+                    dd if=/dev/fb0 of="$W/fw/kindle-screen.raw" bs="$_es_s" skip="${_es_y:-0}" count="$_es_r" 2>/dev/null \
+                        && echo "$_es_now" > "$W/fw/early_screen" || true
+                fi
+            fi
+            if [ -f "$W/frozen" ]; then
+                zd_splash "正在恢复微信读书…" 38
+            else
+                zd_splash "正在启动微信读书 (ZDroid KPW4)…" 36
+            fi
+        fi
+    fi
     if command -v setsid >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
         exec env -i ZDROID_DETACHED=1 ZD="$ZD" PATH="$PATH" \
+            ${_ZD_TMO:+_ZD_TMO="$_ZD_TMO"} \
             ${LOOP_KMOD_ENV:+LOOP_KMOD="$LOOP_KMOD_ENV"} \
             ${LOOP_KMOD_DIRECT_ENV:+LOOP_KMOD_DIRECT="$LOOP_KMOD_DIRECT_ENV"} \
             setsid sh "$0" "$@" </dev/null
     fi
     ZDROID_DETACHED=1
 fi
+
+load_runtime_libs
 
 # 仅在真正启动容器路径开启 vdloop 连续失败熔断计数（排除 --in-chroot / --exit / diag / install）
 ZD_VDLOOP_TRACK=1

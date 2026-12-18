@@ -97,13 +97,18 @@ framework_stop() {
     pm_pending_guard
     framework_paused && return 0
 
-    # 保存 Kindle 帧缓冲，退出时立即写回避免黑屏
-    _stride=$(cat /sys/class/graphics/fb0/stride 2>/dev/null)
-    _pany=$(cut -d, -f2 /sys/class/graphics/fb0/pan 2>/dev/null)
-    _rows=$(sed -n 's/.*x\([0-9]*\)p.*/\1/p' /sys/class/graphics/fb0/modes 2>/dev/null | head -n 1)
-    [ -n "$_stride" ] && [ -n "$_rows" ] || { t "fw: cannot read fb0 geometry"; return 1; }
-    echo "$_stride ${_pany:-0} $_rows" > "$FWD/geom"
-    dd if=/dev/fb0 of="$FWD/kindle-screen.raw" bs="$_stride" skip="${_pany:-0}" count="$_rows" 2>/dev/null || true
+    # 保存 Kindle 帧缓冲，退出时立即写回避免黑屏（若早期首屏前已保存原书架画面则直接复用）
+    if [ -f "$FWD/early_screen" ] && [ -s "$FWD/kindle-screen.raw" ] && [ -s "$FWD/geom" ]; then
+        rm -f "$FWD/early_screen"
+    else
+        rm -f "$FWD/early_screen"
+        _stride=$(cat /sys/class/graphics/fb0/stride 2>/dev/null)
+        _pany=$(cut -d, -f2 /sys/class/graphics/fb0/pan 2>/dev/null)
+        _rows=$(sed -n 's/.*x\([0-9]*\)p.*/\1/p' /sys/class/graphics/fb0/modes 2>/dev/null | head -n 1)
+        [ -n "$_stride" ] && [ -n "$_rows" ] || { t "fw: cannot read fb0 geometry"; return 1; }
+        echo "$_stride ${_pany:-0} $_rows" > "$FWD/geom"
+        dd if=/dev/fb0 of="$FWD/kindle-screen.raw" bs="$_stride" skip="${_pany:-0}" count="$_rows" 2>/dev/null || true
+    fi
 
     cat /proc/sys/kernel/core_pattern > "$FWD/core_pattern" 2>/dev/null || true
     echo "|/bin/true" > /proc/sys/kernel/core_pattern 2>/dev/null || true
