@@ -110,11 +110,14 @@ zd_slog() {
 }
 
 # 字提示上方的阅读画。图和字先画进缓冲，再按整块高度在屏幕上上下居中，最后用 -s 刷一次。
+# 第 3 参数为 1 时附带 -f 做黑白闪刷，用于首次切屏清掉上一页残影。
 # --refresh 后面只能跟矩形，不能写 wfm=。任何一步失败就退回原来的只画字。
-zd_splash_fb() { # text px
+zd_splash_fb() { # text px [flash]
     _zdsa_art=$ZD/runtime/splash/reading.png
     _zdsa_gap=56
     _zdsa_ih=200
+    _zdsa_fl=
+    [ "${3:-0}" = 1 ] && _zdsa_fl=-f
     _zdsa_fit=$("$FBINK" -l -m -t "regular=$KFONT,px=$2,compute" "$1" 2>/dev/null) || _zdsa_fit=
     _zdsa_bh=$(printf '%s' "$_zdsa_fit" | sed -n 's/.*bbox_height=\([0-9]*\).*/\1/p')
     [ -n "$_zdsa_bh" ] || _zdsa_bh=$2
@@ -124,15 +127,15 @@ zd_splash_fb() { # text px
     if [ -f "$_zdsa_art" ] \
         && "$FBINK" -q -c --norefresh -g "file=$_zdsa_art,w=320,h=$_zdsa_ih,halign=center,y=$_zdsa_y" >/dev/null 2>&1 \
         && "$FBINK" -q --norefresh -m -t "regular=$KFONT,px=$2,top=$_zdsa_top" "$1" >/dev/null 2>&1 \
-        && "$FBINK" -q -s >/dev/null 2>&1; then
+        && "$FBINK" -q $_zdsa_fl -s >/dev/null 2>&1; then
         return 0
     fi
-    "$FBINK" -q -c -m -M -t "regular=$KFONT,px=$2" "$1" >/dev/null 2>&1
+    "$FBINK" -q -c $_zdsa_fl -m -M -t "regular=$KFONT,px=$2" "$1" >/dev/null 2>&1
 }
 
-zd_splash() { # text [px]
+zd_splash() { # text [px] [flash]
     if [ -x "$FBINK" ] && [ -n "$KFONT" ]; then
-        zd_splash_fb "$1" "${2:-40}" && return 0
+        zd_splash_fb "$1" "${2:-40}" "${3:-0}" && return 0
     fi
     command -v eips >/dev/null 2>&1 && { eips -c >/dev/null 2>&1; eips 1 3 "$1" >/dev/null 2>&1; }
     return 0

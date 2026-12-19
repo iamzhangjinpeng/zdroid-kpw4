@@ -139,9 +139,9 @@ _fw_was_paused=0
 if [ -z "$STALE" ] && [ -z "$SHUT" ] && [ -z "$RS" ]; then
     if framework_paused; then
         _fw_was_paused=1
-        zd_splash "正在安全返回 Kindle 书架…" 34
+        zd_splash "正在安全返回 Kindle 书架…" 34 1
     else
-        zd_splash "正在安全停止容器…" 34
+        zd_splash "正在安全停止容器…" 34 1
     fi
 fi
 

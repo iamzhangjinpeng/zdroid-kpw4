@@ -221,12 +221,16 @@ framework_start() {
         [ -f "$FWD/stopdone" ] || { [ -n "$_sp" ] && kill "$_sp" 2>/dev/null || true; }
     fi
 
-    # 立刻写回保存的 Kindle 书架画面（存在 $FWD tmpfs 中，stop 卸载系统盘后依然可用）
-    if [ -f "$FWD/kindle-screen.raw" ] && [ -f "$FWD/geom" ]; then
-        set -- $(cat "$FWD/geom")
-        [ -n "$1" ] && dd if="$FWD/kindle-screen.raw" of=/dev/fb0 bs="$1" seek="$2" count="$3" 2>/dev/null || true
+    _mode=$(cat "$FWD/mode" 2>/dev/null)
+
+    # freeze 模式立刻写回保存的 Kindle 书架画面（stop 模式紧接着会画恢复提示图，跳过写回避免中途闪出旧书架并留残影）
+    if [ "$_mode" != stop ] && [ "$_mode" != stopfail ]; then
+        if [ -f "$FWD/kindle-screen.raw" ] && [ -f "$FWD/geom" ]; then
+            set -- $(cat "$FWD/geom")
+            [ -n "$1" ] && dd if="$FWD/kindle-screen.raw" of=/dev/fb0 bs="$1" seek="$2" count="$3" 2>/dev/null || true
+        fi
+        [ -x "$FBINK" ] && "$FBINK" -q -s 2>/dev/null || true
     fi
-    [ -x "$FBINK" ] && "$FBINK" -q -s 2>/dev/null || true
 
     DISPLAY=:0 xinput enable kindle-input-pt 2>/dev/null || true
     killall -CONT awesome 2>/dev/null || true
@@ -240,7 +244,6 @@ framework_start() {
     lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
 
     fw_clear_restarts
-    _mode=$(cat "$FWD/mode" 2>/dev/null)
 
     # 解冻被 SIGSTOP 的 KPPMainApp
     if [ -f "$FWD/frozen_procs" ]; then

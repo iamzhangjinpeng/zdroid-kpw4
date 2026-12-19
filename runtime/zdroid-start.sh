@@ -89,9 +89,9 @@ if [ -z "${ZDROID_DETACHED:-}" ]; then
                 fi
             fi
             if [ -f "$W/frozen" ]; then
-                zd_splash "正在恢复微信读书…" 38
+                zd_splash "正在恢复微信读书…" 38 1
             else
-                zd_splash "正在启动微信读书 (ZDroid KPW4)…" 36
+                zd_splash "正在启动微信读书 (ZDroid KPW4)…" 36 1
             fi
         fi
     fi
