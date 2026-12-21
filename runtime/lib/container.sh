@@ -75,7 +75,7 @@ kfb_home_chown() {
 }
 
 settings_publish() {
-    _t="$X/settings.tmp.$$"
+    _pub_tmp="$X/settings.tmp.$$"
     {
         echo "SINGLE_APP=${WEREAD_PKG:-com.tencent.weread.eink}"
         echo "KFB_SMOOTH=${KFB_SMOOTH:-0}"
@@ -98,7 +98,7 @@ settings_publish() {
         echo "PAGE_KEYS_HW=0"
         echo "KINDLE_UI=${KINDLE_UI:-freeze}"
         echo "RETURN_MODE=${RETURN_MODE:-freeze}"
-    } > "$_t" && mv -f "$_t" "$X/settings" || rm -f "$_t"
+    } > "$_pub_tmp" && mv -f "$_pub_tmp" "$X/settings" || rm -f "$_pub_tmp"
 
     # 发布微信读书框架级 OEC 优化表（/dev/kfb/appoec），AOSP 框架层直接生效
     if [ -n "${WEREAD_OEC:-}" ]; then
@@ -176,7 +176,7 @@ gestures_write() {
         [ -n "$_a" ] && [ "$_a" != none ] && _cs="${_cs:+$_cs,}$_v"
     done
     [ -n "$_cs" ] || _cs=none
-    _t="$W/gestures.tmp.$$"
+    _gs_tmp="$W/gestures.tmp.$$"
     {
         echo "G_EDGE_BACK=${G_EDGE_BACK:-0}"
         echo "G_EDGE_PANEL=${G_EDGE_PANEL:-1}"
@@ -194,7 +194,7 @@ gestures_write() {
         echo "PASS_PX=12"
         echo "FAST_DRAG=1"
         echo "ROTATE=${KFB_ROTATE:-0}"
-    } > "$_t" && mv -f "$_t" "$W/gestures" || rm -f "$_t"
+    } > "$_gs_tmp" && mv -f "$_gs_tmp" "$W/gestures" || rm -f "$_gs_tmp"
 }
 
 _input_sysname() {

@@ -14,7 +14,7 @@ status_write() {
     [ "$_wifi" = 1 ] && _wname=$(wifi_ssid)
     _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
     _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
-    _t="$X/ctl/status.tmp.$(exec sh -c 'echo $PPID')"
+    _st_tmp="$X/ctl/status.tmp.$(exec sh -c 'echo $PPID')"
     {
         echo "battery=${_bat:-0}"
         echo "charging=${_chg:-0}"
@@ -32,7 +32,7 @@ status_write() {
         echo "memavail_mb=${_mem:-0}"
         echo "diskfree_mb=${_disk:-0}"
         echo "turbo=1"
-    } > "$_t" && chmod 644 "$_t" && mv -f "$_t" "$X/ctl/status" || rm -f "$_t"
+    } > "$_st_tmp" && chmod 644 "$_st_tmp" && mv -f "$_st_tmp" "$X/ctl/status" || rm -f "$_st_tmp"
 }
 
 # --- 2. 面板/配置热应用 ---
