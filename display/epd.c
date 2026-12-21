@@ -3978,9 +3978,10 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             if (!overdue && held_page >= 0 && max_defer_ms > 0 && (held_why == 1 || held_why == 2) && nowt2 - held_t0 >= max_defer_ms) overdue = 1;
             if (overdue && g_tlog) fprintf(stderr, "[%lld] epd: hold %d overdue after %lld ms: drawing\n", nowt2, held_why, nowt2 - held_t0);
             if (overdue && held_why == 3) {
-                /* quiet already elapsed, but a new page arrived: draw it below, flash after it settles */
+                /* quiet already elapsed, but a new page arrived: draw it below, flash after it settles.
+                   a FULL frame flashes on its own below, so do not queue a second flash on top of it */
                 held_page = -1; req_y0 = -1; pend_y0 = -1;
-                page_flash_due = 1;
+                page_flash_due = (mode != M_FULL);
                 overdue = 0;
             }
             if (overdue) {

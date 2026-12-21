@@ -179,7 +179,7 @@ sync
 - **按电源键 / 合盖休眠（强烈推荐的日常用法）**：
   - 只是暂停看书几个小时，**不需要退回 Kindle**，直接按电源键或合盖即可！
   - 休眠时会自动抽取你当前在读的微信读书封面作为屏保并冻结省电，**开盖只需 3 秒即可分步解冻秒回刚才的阅读页**；
-  - 如果连续息屏超过 **8 小时**，下次唤醒时会自动彻底关闭容器保护电池。
+  - 默认不自动退出（`SAVER_EXIT_H=0`），隔夜唤醒也是秒回；**如果想要“连续息屏超过 8 小时后，下次唤醒自动彻底关闭容器”来保护电池**，在系统盘 `user.conf` 里加一行 `SAVER_EXIT_H=8` 即可。
 
 ### 2. 日常耗时预期与常见现象（遇到别慌）
 | 场景 | 正常耗时 / 现象 | 说明 |
@@ -240,7 +240,7 @@ sync
 - **每十页先画再刷**：`prebuilt/kpw4/veradroid-epd` 在计满十页时先用普通波形画出这一页，停稳 `600ms` 再全刷。连着翻会把这次全刷推到更新的一页。什么时候改这个等待，见 [docs/epd-page-flash.md](docs/epd-page-flash.md)。安装和 USB 更新都会用这个文件盖掉底座包里的旧 `veradroid-epd`。
 - **单核 A9 极致响应与防 ANR**：`KFB_HOLD=0`、`KFB_SETTLE=18`、`KFB_DITHER=0`（防 KPW4 PxP 竖条纹）、`KFB_Y8=1`、`KFB_HZ=30`、`BOOST_MS=550`、`G_WINDOW=0`；冷启动避开 `:32–:59` 整点 `TIME_TICK`，休眠唤醒统一 `android_thaw_staged 3` 分步解冻；`vdmemd` + `dedup` 双看门狗自愈。
 - **自研极简桌面与控制面板（`ZDroidHome.apk`）**：纯 Android 7.1 API 25 Java 零第三方库（约 **40 KB**），安装/启动时自动物理移除上游 `VeraHome` 并同步到 `/system/priv-app/ZDroidHome/`；支持书架长按卸载第三方 App、纯 Java `ApkPkgReader` 精准解析待装 APK 包名；分段黑白调光条（步长 `1`）+ 零灰幕防残影设计；可在 `user.conf` 中设 `BOOT_TO_HOME=1` 改为开机先停在书架网格。
-- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`）。`LOOP_KMOD` 例外，关闭请写 `zdroid-kpw4/state/loop-kmod`。
+- **个人配置覆盖（热更新不丢失）**：在系统盘 `/mnt/base-us/system/zdroid-kpw4/user.conf` 中覆写 `config/zdroid.conf` 的参数（如 `BOOT_TO_HOME`、`TZ_OVERRIDE`、`AOT_BOOT_INTERVAL_D`、`KFB_CONTRAST`、`KFB_FLASH`、`WIFI_IDLE_OFF_MIN`、`SAVER_EXIT_H`）。`LOOP_KMOD` 例外，关闭请写 `zdroid-kpw4/state/loop-kmod`。
 - **编译桌面、热更新与上游跟踪**：
   ```sh
   sh tools/build-zdroid-home.sh                           # 从源码重编签名 runtime/ZDroidHome.apk

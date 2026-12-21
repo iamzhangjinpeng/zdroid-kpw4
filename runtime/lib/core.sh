@@ -56,7 +56,7 @@ zd_load_conf() {
     case "${KFB_SMOOTH:-0}" in
         1) KFB_MODE=2; KFB_HOLD=0;  KFB_SETTLE=18; KFB_SCROLLWFM=0 ;;
         2) KFB_MODE=0; KFB_HOLD=0;  KFB_SETTLE=20; KFB_SCROLLWFM=0 ;;
-        3) KFB_MODE=1; KFB_HOLD=0;  KFB_SETTLE=30; KFB_SCROLLWFM=0 ;;
+        3) KFB_MODE=1; KFB_HOLD=0;  KFB_SETTLE=24; KFB_SCROLLWFM=0 ;;
         4) KFB_MODE=2; KFB_HOLD=0;  KFB_SETTLE=15; KFB_SCROLLWFM=1 ;;
         *) KFB_SMOOTH=0 ;;
     esac
@@ -73,10 +73,10 @@ zd_conf_set() { # file key [value]
     _f=$1; _k=$2
     mkdir -p "$(dirname "$_f")" 2>/dev/null || true
     [ -f "$_f" ] || : > "$_f" 2>/dev/null || return 1
-    _t="$_f.tmp.$$"
-    grep -v "^${_k}=" "$_f" > "$_t" 2>/dev/null || true
-    [ $# -ge 3 ] && printf '%s=%s\n' "$_k" "$3" >> "$_t" 2>/dev/null
-    mv -f "$_t" "$_f" 2>/dev/null || { rm -f "$_t"; return 1; }
+    _cs_tmp="$_f.tmp.$$"
+    grep -v "^${_k}=" "$_f" > "$_cs_tmp" 2>/dev/null || true
+    [ $# -ge 3 ] && printf '%s=%s\n' "$_k" "$3" >> "$_cs_tmp" 2>/dev/null
+    mv -f "$_cs_tmp" "$_f" 2>/dev/null || { rm -f "$_cs_tmp"; return 1; }
 }
 
 # 探测可用 FBInk 与中文字体（关机阶段不触碰 /mnt/us）
@@ -193,10 +193,10 @@ zd_in() {
 }
 
 adb_sh_t() { # sec cmd
-    _t=$1; shift
+    _adb_t=$1; shift
     _pref=$(zd_in) || return 1
     ( zd_art_stack
-      zd_timeout "$_t" $_pref /system/bin/sh -c "export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system; $*" )
+      zd_timeout "$_adb_t" $_pref /system/bin/sh -c "export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system; $*" )
 }
 
 epd_send() {

@@ -263,7 +263,7 @@ if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then
         t "thaw: resuming frozen container (pid $P)"
         kpw4_cpu_set performance
         framework_stop
-        zd_splash "正在恢复微信读书…" 38
+        zd_splash "正在恢复微信读书…" 38 1
         touch "$X/ctl/sleep"
         input_grab
         android_thaw
