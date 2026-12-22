@@ -295,7 +295,7 @@ fw_restore_running() {
 
 # Kindle 界面冷启动（stop 模式）等待：按真实步骤监控并自愈（90s 未启动重 start；超时 restart framework 一次；总超时放弃）
 fw_cold_wait() {
-    _fc_t0=$(date +%s); _fc_ph=0; _fc_pt=$_fc_t0; _fc_rs=; _fc_st=; _fc_kst=; _fc_kpp=
+    _fc_t0=$(date +%s); _fc_ph=0; _fc_pt=$_fc_t0; _fc_rs=; _fc_st=; _fc_kst=; _fc_k4=; _fc_kpp=
     [ -f /etc/upstart/kppmainapp.conf ] && _fc_kpp=1
     if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)" -lt 350000 ] 2>/dev/null; then
         _fc_max=${FW_COLD_MAX:-720}; _fc_rsat=${FW_COLD_RESTART:-420}
@@ -330,6 +330,13 @@ fw_cold_wait() {
             _fc_kst=1
             t "fw: library app not started by upstart 20 s after framework came up: starting it"
             ( start kppmainapp >/dev/null 2>&1 & )
+        fi
+        # kppmainapp 已启动（step 4）但 60 秒仍未 LIPC 就绪：重拉一次书库程序，避免一直停在进度提示直到总超时
+        if [ -n "$_fc_kpp" ] && [ "$_fc_ph" -eq 4 ] && [ -z "$_fc_k4" ] && [ $((_fc_now - _fc_pt)) -ge 60 ]; then
+            _fc_k4=1
+            t "fw: KPPMainApp not ready 60 s after kppmainapp started: restarting kppmainapp once"
+            ( zd_timeout 10 restart kppmainapp >/dev/null 2>&1 \
+              || { zd_timeout 5 stop kppmainapp >/dev/null 2>&1; zd_timeout 10 start kppmainapp >/dev/null 2>&1; } ) </dev/null >/dev/null 2>&1 3>&- &
         fi
         if [ "$_fc_ph" -le 1 ] && [ -z "$_fc_st" ] && [ "$_fc_e" -ge 90 ] && ! initctl status framework 2>/dev/null | grep -q 'start/'; then
             _fc_st=1
