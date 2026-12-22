@@ -139,7 +139,12 @@ sleep_apply() { # saver | active
         saver)
             echo saver > "$W/sleep.cur"
             [ "$_cur" = saver ] && return 0
-            [ "$(wifi_state 2>/dev/null)" = 1 ] && : > "$W/wifi.wason" || rm -f "$W/wifi.wason"
+            if [ "$(wifi_state 2>/dev/null)" = 1 ]; then
+                : > "$W/wifi.wason"
+                rm -f "$W/wifi.useroff"   # Wi-Fi 实际开着：Android 面板留下的 useroff 标记已陈旧
+            else
+                rm -f "$W/wifi.wason"
+            fi
             touch "$X/ctl/sleep"
             usleep 250000 2>/dev/null || true
             # 先画屏保再冻结，按电源键即刻响应

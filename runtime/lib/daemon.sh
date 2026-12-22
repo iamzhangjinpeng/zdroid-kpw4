@@ -208,13 +208,16 @@ wifi_wake_heal_bg() { # resume | user
         echo "$_nh_me" > "$W/netheal.pid"
         trap '[ "$(cat "$W/netheal.pid" 2>/dev/null)" = "'"$_nh_me"'" ] && rm -f "$W/netheal.pid"' EXIT
         if [ "$_nh_why" = resume ] && ! net_host_up; then
-            [ -f "$W/wifi.useroff" ] && exit 0
+            if [ -f "$W/wifi.useroff" ]; then
+                # 陈旧的 useroff（Android 里关过、之后在 Kindle 原生设置里重新打开）不能压住自愈
+                [ "$(wifi_state 2>/dev/null)" = 1 ] && rm -f "$W/wifi.useroff" || exit 0
+            fi
             [ "$(wifi_state 2>/dev/null)" != 1 ] && [ ! -f "$W/wifi.wason" ] && exit 0
         fi
         _nh_nudged=0; _nh_busy=0; _nh_lastn=-10; _nh_i=0
         while ! net_host_up && [ "$_nh_i" -lt 15 ]; do
             [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" != saver ] || exit 0
-            if [ "$_nh_why" = resume ] && [ "$_nh_nudged" -lt 2 ]; then
+            if [ "$_nh_why" = resume ] && [ "$_nh_nudged" -lt 3 ]; then
                 _nh_wpa=
                 command -v wpa_cli >/dev/null 2>&1 && _nh_wpa=$(zd_timeout 2 wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p' | head -n 1)
                 _nh_cm=
@@ -237,6 +240,8 @@ wifi_wake_heal_bg() { # resume | user
                     elif [ -f "$W/wifi.wason" ] && [ ! -f "$W/wifi.useroff" ]; then
                         t "net(resume): wifi was on before sleep, re-enabling"
                         wifi_set 1
+                        zd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 1 >/dev/null 2>&1 || true
+                        zd_timeout 5 lipc-set-prop com.lab126.cmd ensureConnection "wifi" >/dev/null 2>&1 || true
                     fi
                 fi
             fi
@@ -244,6 +249,7 @@ wifi_wake_heal_bg() { # resume | user
             _nh_i=$((_nh_i + 1))
         done
         [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" != saver ] || exit 0
+        rm -f "$W/wifi.wason"
         if net_host_up; then
             # 唤醒分步解冻期间 system_server 前 3 秒尚在冻结，稍等再查 dumpsys ethernet 避免抢占解冻
             [ "$_nh_why" = resume ] && [ "$_nh_i" -eq 0 ] && sleep 4
@@ -253,6 +259,12 @@ wifi_wake_heal_bg() { # resume | user
             status_write >/dev/null 2>&1 || true
         fi
     ) </dev/null >>"$LOG" 2>&1 3>&- &
+    # 等子 shell 写好 netheal.pid 再返回，避免并发调用或紧接着的 stop 看不到实例
+    _nh_w=0
+    while [ "$_nh_w" -lt 5 ] && ! alive "$W/netheal.pid"; do
+        usleep 20000 2>/dev/null || break
+        _nh_w=$((_nh_w + 1))
+    done
 }
 
 # --- 5. vdmemd 启动与宿主进程 OOM 保护 ---

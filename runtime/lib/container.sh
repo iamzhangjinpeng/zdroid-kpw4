@@ -42,7 +42,7 @@ display_prepare() {
     # 单页模式仅在 hwcomposer.kindle 启用时开启，避免无 HWC 时软件 GLES 半帧斜线花屏
     if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_ONEPAGE:-1}" = 1 ] && [ ! -e "$X/hwc.off" ]; then touch "$X/onepage"; else rm -f "$X/onepage"; fi
     [ "${KFB_RGB565:-1}" = 1 ] && touch "$X/rgb565" || rm -f "$X/rgb565"
-    if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_Y8:-1}" = 1 ]; then
+    if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_Y8:-1}" = 1 ] && [ ! -e "$X/hwc.off" ]; then
         touch "$X/y8"
         : > "$X/fb.y8"
         chown 1000:1000 "$X/fb.y8" 2>/dev/null || true
