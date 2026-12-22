@@ -200,14 +200,14 @@ start_helpers() {
 container_unusable() {
     _cp=$1
     _comm=$(cat "/proc/$_cp/comm" 2>/dev/null)
-    [ "$_comm" = init ] || { echo "pid $_cp comm=$_comm"; return 0; }
+    [ "$_comm" = init ] || { rm -f "$W/unusable.since" 2>/dev/null || true; echo "pid $_cp comm=$_comm"; return 0; }
     [ -f "$W/booted" ] || return 0
     _ss=; _sf=; _zg=
     for _p in $(container_pids); do
         case "$(cat "/proc/$_p/comm" 2>/dev/null)" in
             system_server) _ss=1 ;;
             surfaceflinger) _sf=1 ;;
-            zygote|zygote64) _zg=1 ;;
+            zygote|zygote64|main) _zg=1 ;;
         esac
     done
     if [ -n "$_ss" ] && [ -n "$_sf" ]; then
@@ -216,10 +216,13 @@ container_unusable() {
     fi
     # Android 自己重启 framework（zygote 还在、进程短暂缺失）时给 45 秒宽限，避免误判坏掉而多冷启一次
     if [ -n "$_zg" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ ! -f "$W/restarting" ] && [ ! -d "$W/exiting" ]; then
-        [ -f "$W/unusable.since" ] || date +%s > "$W/unusable.since" 2>/dev/null || true
-        _us=$(cat "$W/unusable.since" 2>/dev/null || echo 0)
-        _un=$(date +%s 2>/dev/null || echo 0)
-        if [ "${_us:-0}" -gt 0 ] 2>/dev/null && [ $((_un - _us)) -lt "${UNUSABLE_GRACE_S:-45}" ]; then
+        # 用 /proc/uptime（深度休眠停走）而不是墙钟；旧记录超过 5 分钟或时钟倒退时从现在重新计时
+        _un=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+        _us=$(cat "$W/unusable.since" 2>/dev/null)
+        case "$_us" in ''|*[!0-9]*) _us=$_un ;; esac
+        [ -n "$_un" ] && [ "$_un" -ge "$_us" ] 2>/dev/null && [ $((_un - _us)) -le 300 ] || _us=$_un
+        echo "$_us" > "$W/unusable.since" 2>/dev/null || true
+        if [ -n "$_un" ] && [ $((_un - _us)) -lt "${UNUSABLE_GRACE_S:-45}" ]; then
             return 0
         fi
     fi

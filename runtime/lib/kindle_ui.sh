@@ -179,7 +179,7 @@ framework_stop() {
                 vdkaf_start || true
                 _ok=0; _j=0
                 while [ "$_j" -lt 12 ] && [ ! -f "$FWD/abort" ]; do
-                    if [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && alive "$W/vdkaf.pid"; then
+                    if [ "$(zd_timeout 5 lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && alive "$W/vdkaf.pid"; then
                         _ok=1; break
                     fi
                     sleep 1; _j=$((_j + 1))
@@ -305,10 +305,10 @@ fw_cold_wait() {
     while :; do
         _fc_now=$(date +%s); _fc_e=$((_fc_now - _fc_t0)); _fc_p=1
         pidof cvm >/dev/null 2>&1 && _fc_p=2
-        [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && _fc_p=3
+        [ "$(zd_timeout 5 lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && _fc_p=3
         if [ -n "$_fc_kpp" ]; then
             initctl status kppmainapp 2>/dev/null | grep -q 'start/' && _fc_p=4
-            [ "$_fc_p" -ge 4 ] && lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go && _fc_p=5
+            [ "$_fc_p" -ge 4 ] && zd_timeout 5 lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go && _fc_p=5
         elif [ "$_fc_p" -ge 3 ]; then
             _fc_p=5
         fi
@@ -417,6 +417,7 @@ framework_start() {
     fi
 
     _sp_pid=
+    _fc_fail=
     _fw_stop_splash() {
         touch "$FWD/splash.stop" 2>/dev/null || true
         if [ -n "${_sp_pid:-}" ]; then
@@ -459,44 +460,60 @@ framework_start() {
             done
         ) </dev/null >/dev/null 2>&1 &
         _fw_svp=$!
-        fw_cold_wait || true
+        fw_cold_wait || _fc_fail=1
         FW_HOME_MAX=5
     else
         # freeze 模式：秒级恢复服务并直回书架
         for _s in $(cat "$FWD/stopped" 2>/dev/null); do
             zd_timeout 10 start "$_s" >/dev/null 2>&1 || true
         done
+        # 和上游一致：freeze 模式让服务启动/显示状态落稳 1 秒再去叫主页
+        sleep 1
     fi
 
-    # 叫书库回主页（stop 模式冷启动完成后 FW_HOME_MAX=5 次，不再干等；freeze 等 60s，stop 旧路径最多 90s）
-    _kmax=${FW_HOME_MAX:-30}
-    [ -n "$NOFW" ] && [ -z "${FW_HOME_MAX:-}" ] && _kmax=45
-    _ki=0
-    if [ -f /etc/upstart/kppmainapp.conf ]; then
-        while [ "$_ki" -lt "$_kmax" ]; do
-            fw_hold_stackdumpd
-            lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go && break
-            sleep 2; _ki=$((_ki + 1))
-        done
-        t "fw: KPPMainApp ready after $((_ki * 2))s"
-        # 就绪后立刻终止补画子进程并等待退出，避免延迟 fbink 覆盖刚画出的书架
-        _fw_stop_splash
-        lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
-        [ -n "$NOFW" ] && sleep 2
-        lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
-        # KPW4 5.18.1 cold-start guard: KPP 可能比主页绘制先登记 lipc，3 秒后再推一次并整屏刷新，防白屏
-        [ -n "$NOFW" ] && { ( sleep 3; lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" >/dev/null 2>&1 || true; sleep 1; [ -x "$FBINK" ] && "$FBINK" -q -s >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 & }
-        DISPLAY=:0 xrefresh 2>/dev/null || true
-    else
-        while [ "$_ki" -lt "$_kmax" ]; do
-            fw_hold_stackdumpd
-            [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && break
-            sleep 2; _ki=$((_ki + 1))
-        done
-        _fw_stop_splash
-        lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
-        lipc-set-prop com.lab126.appmgrd start "app://com.lab126.booklet.home" 2>/dev/null || true
-        DISPLAY=:0 xrefresh 2>/dev/null || true
+    # 叫书库回主页（stop 模式冷启动完成后 FW_HOME_MAX=5 次，不再干等；freeze 等 60s）
+    if [ -z "${_fc_fail:-}" ]; then
+        _kmax=${FW_HOME_MAX:-30}
+        _ki=0
+        if [ -f /etc/upstart/kppmainapp.conf ]; then
+            while [ "$_ki" -lt "$_kmax" ]; do
+                fw_hold_stackdumpd
+                zd_timeout 5 lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go && break
+                sleep 2; _ki=$((_ki + 1))
+            done
+            t "fw: KPPMainApp ready after $((_ki * 2))s"
+            # 就绪后立刻终止补画子进程并等待退出，避免延迟 fbink 覆盖刚画出的书架
+            _fw_stop_splash
+            zd_timeout 5 lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
+            [ -n "$NOFW" ] && sleep 2
+            zd_timeout 5 lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
+            if [ -n "$NOFW" ]; then
+                # KPW4 5.18.1 cold-start guard: KPP 可能比主页绘制先登记 lipc，3 秒后再推一次并整屏刷新，防白屏
+                ( sleep 3; zd_timeout 5 lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" >/dev/null 2>&1 || true; sleep 1; [ -x "$FBINK" ] && "$FBINK" -q -s >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+            else
+                # freeze 返回时旧 main 有 activeApp 校验；这里保留一次轻量重试，防止首条 KPP_HOME 被丢掉停在旧画面
+                sleep 1
+                _act=$(zd_timeout 5 lipc-get-prop -s com.lab126.appmgrd activeApp 2>/dev/null || true)
+                case "$_act" in
+                    *KPPMainApp*) t "fw: activeApp=$_act" ;;
+                    *)
+                        t "fw: KPP_HOME not active after freeze return (activeApp=${_act:-empty}), retrying once"
+                        zd_timeout 5 lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
+                        sleep 1 ;;
+                esac
+            fi
+            DISPLAY=:0 xrefresh 2>/dev/null || true
+        else
+            while [ "$_ki" -lt "$_kmax" ]; do
+                fw_hold_stackdumpd
+                [ "$(zd_timeout 5 lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && break
+                sleep 2; _ki=$((_ki + 1))
+            done
+            _fw_stop_splash
+            zd_timeout 5 lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
+            zd_timeout 5 lipc-set-prop com.lab126.appmgrd start "app://com.lab126.booklet.home" 2>/dev/null || true
+            DISPLAY=:0 xrefresh 2>/dev/null || true
+        fi
     fi
 
     # 主页已经出来了：恢复其余服务 / 去重 chroot 挂载移到后台，不拖慢返回书架
@@ -514,7 +531,7 @@ framework_start() {
         fw_restore_running
         # 框架冷启动后 chroot.conf 的挂载可能稍晚才出现：先同步清一次，120 秒后再兜底清一次（脱离当前进程，避免占住 USB）
         fw_chroot_dedupe
-        ( cd /; sleep 120; fw_chroot_dedupe ) </dev/null >/dev/null 2>&1 &
+        setsid sh -c 'ZD="$1"; cd /; . "$ZD/runtime/lib/core.sh"; . "$ZD/runtime/lib/kindle_ui.sh"; sleep 120; fw_chroot_dedupe' _ "$ZD" </dev/null >>"$W/fw-after.log" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
     fi
 
     if grep -qx stackdumpd "$FWD/stopped" 2>/dev/null; then
@@ -527,7 +544,7 @@ framework_start() {
     _dm0=$(cat "$W/docs.mtime" 2>/dev/null || printf '%s' "$_dm0"); dm1_now=$(stat -c %Y /mnt/base-us/documents 2>/dev/null)
     [ -n "$dm1_now" ] && _dm1=$dm1_now
     rm -f "$W/docs.mtime"
-    ( cd /; sleep 10; if [ -d /mnt/base-us/documents ]; then fw_tidy_crash; fw_docs_rescan "$W" "$_dm0" "$_dm1"; fi ) </dev/null >/dev/null 2>&1 &
+    setsid sh -c 'ZD="$1"; dm0="$2"; dm1="$3"; cd /; . "$ZD/runtime/lib/core.sh"; . "$ZD/runtime/lib/kindle_ui.sh"; sleep 10; [ -d /mnt/base-us/documents ] || exit 0; fw_tidy_crash; fw_docs_rescan "$W" "$dm0" "$dm1"' _ "$ZD" "$_dm0" "$_dm1" </dev/null >>"$W/fw-after.log" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 
     t "fw: kindle ui resumed (mode=$_mode)"
 }

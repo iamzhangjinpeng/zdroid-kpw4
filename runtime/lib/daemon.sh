@@ -474,9 +474,11 @@ input_watchdog_restart() {
     for _ir_d in "$KFB_TOUCH" "$KFB_KEYS_VIRT"; do
         [ -n "$_ir_d" ] || continue
         _ir_dn=$(cat "/sys/class/input/${_ir_d##*/}/dev" 2>/dev/null)
-        while [ -e "$_ir_ci/event$_ir_j" ] && [ "$_ir_j" -lt 39 ]; do _ir_j=$((_ir_j + 1)); done
-        [ -n "$_ir_dn" ] && mknod -m 666 "$_ir_ci/event$_ir_j" c "${_ir_dn%%:*}" "${_ir_dn##*:}" 2>/dev/null \
-            && echo "event$_ir_j" >> "$W/input.nodes" 2>/dev/null || true
+        while [ -e "$_ir_ci/event$_ir_j" ] && [ "$_ir_j" -le 39 ]; do _ir_j=$((_ir_j + 1)); done
+        if [ -n "$_ir_dn" ] && [ "$_ir_j" -le 39 ] \
+           && mknod -m 666 "$_ir_ci/event$_ir_j" c "${_ir_dn%%:*}" "${_ir_dn##*:}" 2>/dev/null; then
+            echo "event$_ir_j" >> "$W/input.nodes" 2>/dev/null || true
+        fi
         _ir_j=$((_ir_j + 1))
     done
     t "watchdog: touch front end restarted: $KFB_TOUCH / ${KFB_KEYS_VIRT:--} handed to android as $(tr '\n' ' ' < "$W/input.nodes" 2>/dev/null)"
@@ -515,7 +517,7 @@ watchdog_loop() {
         alive "$W/cmd.pid" || { cmd_listen & echo $! > "$W/cmd.pid"; }
         alive "$W/epd.pid" || { t "watchdog: epd died, restarting"; display_start; epd_send REDRAW || true; }
         alive "$W/sleep.pid" || { sleep_watch & echo $! > "$W/sleep.pid"; }
-        if [ -f "$W/input.pid" ] && ! alive "$W/input.pid" && [ ! -f "$W/frozen" ] && [ ! -d "$W/exiting" ]; then
+        if [ -f "$W/input.pid" ] && ! alive "$W/input.pid" && [ ! -f "$W/frozen" ] && [ ! -f "$W/restarting" ] && [ ! -d "$W/exiting" ]; then
             input_watchdog_restart
         fi
         # KINDLE_UI=stop 期间 vdkaf 顶替 com.lab126.kaf：异常退出后电源键会失灵，立即拉起（每次启动最多 5 次）
