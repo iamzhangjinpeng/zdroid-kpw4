@@ -204,8 +204,9 @@ wifi_wake_heal_bg() { # resume | user
     alive "$W/netheal.pid" && return 0
     _nh_why=${1:-resume}
     (
-        trap 'rm -f "$W/netheal.pid"' EXIT
-        echo $$ > "$W/netheal.pid"
+        _nh_me=$(exec sh -c 'echo $PPID')
+        echo "$_nh_me" > "$W/netheal.pid"
+        trap '[ "$(cat "$W/netheal.pid" 2>/dev/null)" = "'"$_nh_me"'" ] && rm -f "$W/netheal.pid"' EXIT
         if [ "$_nh_why" = resume ] && ! net_host_up; then
             [ -f "$W/wifi.useroff" ] && exit 0
             [ "$(wifi_state 2>/dev/null)" != 1 ] && [ ! -f "$W/wifi.wason" ] && exit 0
@@ -244,6 +245,9 @@ wifi_wake_heal_bg() { # resume | user
         done
         [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" != saver ] || exit 0
         if net_host_up; then
+            # 唤醒分步解冻期间 system_server 前 3 秒尚在冻结，稍等再查 dumpsys ethernet 避免抢占解冻
+            [ "$_nh_why" = resume ] && [ "$_nh_i" -eq 0 ] && sleep 4
+            [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" != saver ] || exit 0
             type hostnet_write >/dev/null 2>&1 && hostnet_write >/dev/null 2>&1 || true
             hostnet_eth_kick || true
             status_write >/dev/null 2>&1 || true
