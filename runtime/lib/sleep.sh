@@ -139,6 +139,7 @@ sleep_apply() { # saver | active
         saver)
             echo saver > "$W/sleep.cur"
             [ "$_cur" = saver ] && return 0
+            [ "$(wifi_state 2>/dev/null)" = 1 ] && : > "$W/wifi.wason" || rm -f "$W/wifi.wason"
             touch "$X/ctl/sleep"
             usleep 250000 2>/dev/null || true
             # 先画屏保再冻结，按电源键即刻响应
@@ -182,6 +183,7 @@ sleep_apply() { # saver | active
             rm -f "$X/ctl/sleep"
             epd_send FULL || true
             ( usleep 500000 2>/dev/null || true; adb_sh_t 10 'service call trust 5' >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+            type wifi_wake_heal_bg >/dev/null 2>&1 && wifi_wake_heal_bg resume
             t "sleep: woke up and restored display" ;;
     esac
 }

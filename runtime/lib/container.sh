@@ -39,7 +39,8 @@ display_prepare() {
     esac
     _dim=${KFB_DIM:-20}
     echo $((_dim * 255 / 100)) > "$X/hwc.dim"
-    [ "${KFB_ONEPAGE:-1}" = 1 ] && touch "$X/onepage" || rm -f "$X/onepage"
+    # 单页模式仅在 hwcomposer.kindle 启用时开启，避免无 HWC 时软件 GLES 半帧斜线花屏
+    if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_ONEPAGE:-1}" = 1 ] && [ ! -e "$X/hwc.off" ]; then touch "$X/onepage"; else rm -f "$X/onepage"; fi
     [ "${KFB_RGB565:-1}" = 1 ] && touch "$X/rgb565" || rm -f "$X/rgb565"
     if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_Y8:-1}" = 1 ]; then
         touch "$X/y8"

@@ -17,6 +17,11 @@
  *     REDRAW                  redraw the whole buffer (no flash), page 0 or the last page posted
  *     NOFLIP <ms>             for <ms>, large changes are not page turns for the KFB_FLASH count (VeraIME: keyboard coming up)
  *     SETTLE2 <ms>            first settle window (adaptive settle, 40; 0 = always KFB_SETTLE), see settle_first
+ *     TEARLOCK <0|1>          1 (default): take fb.lock while a page is converted (see fb.lock below); 0 = old behaviour,
+ *                             reads that overlapped a write are still counted (test / A-B)
+ *     TEARDUMP <n>            write the next <n> torn reads as /tmp/vd-tear-<k>.pgm (panel orientation, test)
+ *     TEARCHECK <0|1>         also count a read as torn when the page's rows changed while they were read (hashes before
+ *                             and after; works without hwcomposer.kindle, costs two passes over the rows: test only)
  *     SCROLLDU <ms>           burst fast mode: DU while large frames keep coming, 16-gray pass <ms> after (0 = off)
  *     IMG <pct>               均衡: small changes that are >= <pct> % mid-gray (pictures) use GL16 instead of DU (0 = off)
  *     FLIPGAP <ms>            large frames closer together than this are one page flip for the KFB_FLASH count (600; 0 = every
@@ -175,6 +180,107 @@ static int g_stylus_ink = 1;            /* --stylus-ink 0|1 / FIFO STYLUS 0|1 */
 static int g_stylus_active = 0;         /* 1 while pen is actively dragging ink on screen */
 static const uint8_t *fby8map = NULL;
 static char fby8path[600];
+
+/* fb.lock: a word shared with hwcomposer.kindle (android/hwcomposer/hwc_kindle.c, same layout) that says who is using the
+   picture memory. Why: libagl draws a GLES frame as two triangles one after the other, straight into a framebuffer page;
+   with onepage (every 512 MB model) that is the page this bridge reads, and it reads late (settle / hold windows). A
+   dialog, the keyboard or the Mini panel read half drawn showed as a triangle / 45-degree edge on the panel.
+   The module holds the word from prepare() of a GLES frame to set(), and while it writes an overlay frame; the bridge
+   holds it while it converts a page (show_page). Both wait a bounded time and take over a stale word. */
+#define LOCK_FREE   0u
+#define LOCK_WRITER 1u
+#define LOCK_READER 2u
+#define LOCK_MAGIC  0x314c4456u
+#define LOCK_WAIT_MS  250
+#define LOCK_STALE_MS 1000
+enum { LK_STATE, LK_SINCE, LK_WSEQ, LK_RWAIT, LK_WWAIT, LK_WTIMEOUT, LK_TORN, LK_MAGIC, LK_N };
+static volatile uint32_t *g_lk = NULL;
+static int g_tearlock = 1, g_teardump = 0, g_tearseq = 0, g_tearcheck = 0;
+static int lk_held = 0, lk_w0 = 0, lk_early = 0;
+/* TEARCHECK state of the read in progress (show_page), so runlock_early() can take the second hash */
+static const uint8_t *tc_shm; static int tc_on = 0, tc_page, tc_y0, tc_y1, tc_done, tc_changed; static uint64_t tc_h0, tc_h1;
+static void page_rows_hash(const uint8_t *shm, int page, int y0, int y1, uint64_t *h0, uint64_t *h1);
+static uint32_t lk_s0 = 0;
+static unsigned long n_torn = 0, n_rwait = 0, n_rtimeout = 0;
+static long long lk_wait_max = 0;
+static long long now_ms(void);
+static void lock_open(const char *path)
+{
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (fd < 0) return;
+    (void)!fchmod(fd, 0666);
+    (void)!fchown(fd, 1000, 1000);
+    if (ftruncate(fd, 4096) == 0) {
+        void *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            g_lk = m;
+            g_lk[LK_STATE] = LOCK_FREE;      /* a reader of the previous bridge run may have died holding it */
+            g_lk[LK_MAGIC] = LOCK_MAGIC;
+        }
+    }
+    close(fd);
+}
+/* before reading a page: wait while the module writes (bounded), then hold the word */
+static void rlock(void)
+{
+    lk_held = 0;
+    if (!g_lk) return;
+    lk_s0 = g_lk[LK_WSEQ];
+    lk_w0 = g_lk[LK_STATE] == LOCK_WRITER;
+    if (!g_tearlock) return;
+    long long t0 = now_ms(), t;
+    int waited = 0;
+    for (;;) {
+        t = now_ms();
+        if (__sync_bool_compare_and_swap(&g_lk[LK_STATE], LOCK_FREE, LOCK_READER)) break;
+        uint32_t st = g_lk[LK_STATE];
+        if (st != LOCK_FREE && (uint32_t)t - g_lk[LK_SINCE] > LOCK_STALE_MS &&
+            __sync_bool_compare_and_swap(&g_lk[LK_STATE], st, LOCK_READER)) break;
+        if (t - t0 >= LOCK_WAIT_MS) { n_rtimeout++; lk_s0 = g_lk[LK_WSEQ]; lk_w0 = 1; return; }
+        if (!waited) { waited = 1; n_rwait++; g_lk[LK_RWAIT]++; }
+        usleep(1000);
+    }
+    g_lk[LK_SINCE] = (uint32_t)t;
+    __sync_synchronize();
+    lk_held = 1;
+    if (t - t0 > lk_wait_max) lk_wait_max = t - t0;
+    lk_s0 = g_lk[LK_WSEQ]; lk_w0 = 0;
+}
+static void tear_dump(void);
+/* the page has been read (converted and compared) and only the private copy is pushed from here: give the word back
+   before the panel calls, so the module never waits for a refresh (it waits at most LOCK_WAIT_MS) */
+static void runlock_early(void)
+{
+    if (tc_on && !tc_done) {
+        uint64_t a, b;
+        page_rows_hash(tc_shm, tc_page, tc_y0, tc_y1, &a, &b);
+        tc_changed = a != tc_h0 || b != tc_h1; tc_done = 1;
+    }
+    if (g_lk && lk_held) {
+        lk_held = 0; lk_early = 1;
+        __sync_synchronize();
+        __sync_bool_compare_and_swap(&g_lk[LK_STATE], LOCK_READER, LOCK_FREE);
+    }
+}
+/* after reading: give the word back; a read that overlapped a write (lock off / timed out) is counted */
+static void runlock(int changed)
+{
+    int torn = changed, held = lk_held || lk_early;
+    if (g_lk && lk_held) {
+        lk_held = 0;
+        __sync_synchronize();
+        __sync_bool_compare_and_swap(&g_lk[LK_STATE], LOCK_READER, LOCK_FREE);
+    } else if (g_lk && !lk_early && (lk_w0 || g_lk[LK_WSEQ] != lk_s0 || g_lk[LK_STATE] == LOCK_WRITER)) torn |= 2;
+    lk_early = 0;
+    if (torn) {
+        n_torn++;
+        if (g_lk) g_lk[LK_TORN]++;
+        fprintf(stderr, "[%lld] epd: torn read (%s; lock %s) #%lu\n", now_ms(),
+                (torn & 1) ? "the rows changed while they were read" : "a frame was being drawn while the page was read",
+                !g_lk ? "none" : !g_tearlock ? "off" : held ? "held" : "timed out", n_torn);
+        if (g_teardump > 0) { g_teardump--; tear_dump(); }
+    }
+}
 static int fby8_ok(void)
 {
     if (fby8map) return 1;
@@ -2275,6 +2381,28 @@ static int req_y0 = -1, req_y1 = 0;      /* rows the sender says changed (P n y0
 static int pend_y0 = -1, pend_y1 = 0;    /* rows converted for a frame that was kept back: still to be compared */
 static int need_full = 1;                /* a frame was dropped (screensaver) or we just started: the next one must look at every row */
 static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full, int may_hold, int may_pace, int ly0, int ly1, int py0, int py1);
+static void page_rows_hash(const uint8_t *shm, int page, int y0, int y1, uint64_t *h0, uint64_t *h1)
+{
+    const uint8_t *b = page_base(shm, page);
+    uint64_t a0 = 1469598103934665603ULL, a1 = 0;
+    for (int y = y0; y < y1; y++) {
+        uint64_t r0, r1;
+        rgba_row_hash128(b + (size_t)y * LW * 4, LW * 4, &r0, &r1);
+        a0 = (a0 ^ r0) * 1099511628211ULL; a1 = (a1 + r1) * 0x9e3779b97f4a7c15ULL + (uint64_t)y;
+    }
+    *h0 = a0; *h1 = a1;
+}
+static void tear_dump(void)
+{
+    char fn[64];
+    snprintf(fn, sizeof(fn), "/tmp/vd-tear-%d.pgm", g_tearseq++);
+    FILE *f = fopen(fn, "wb");
+    if (!f) return;
+    fprintf(f, "P5\n%d %d\n255\n", W, H);
+    fwrite(cur_y8, 1, (size_t)W * H, f);
+    fclose(f);
+    fprintf(stderr, "epd: torn read written to %s\n", fn);
+}
 static int show_page(const uint8_t *shm, int page, int mode, int force_full, int may_hold, int may_pace)
 {
     int ly0 = 0, ly1 = LH;
@@ -2295,7 +2423,14 @@ static int show_page(const uint8_t *shm, int page, int mode, int force_full, int
         else if (g_rot == 180) { py0 = H - ly1; py1 = H - ly0; }
         else { py0 = 0; py1 = H; }   /* 90 / 270: logical rows map to panel columns across all H panel rows */
     }
+    /* TEARCHECK (test): hash the rows before and after reading them */
+    tc_on = g_tearcheck && page != PAGE_Y8 && ly1 > ly0; tc_done = 0; tc_changed = 0;
+    if (tc_on) { tc_shm = shm; tc_page = page; tc_y0 = ly0; tc_y1 = ly1; page_rows_hash(shm, page, ly0, ly1, &tc_h0, &tc_h1); }
+    rlock();
     int r = show_page_rows(shm, page, mode, force_full, may_hold, may_pace, ly0, ly1, py0, py1);
+    runlock_early();      /* takes the TEARCHECK hash if show_page_rows() did not give the word back itself */
+    runlock(tc_changed);
+    tc_on = 0;
     g_scroll = 0;
     need_full = 0;
     if (r) { pend_y0 = ly0; pend_y1 = ly1; } else pend_y0 = -1;
@@ -2474,6 +2609,7 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
             }
         }
     }
+    if (!y8_zerocopy) runlock_early();     /* the shared page is not read below (fb.lock) */
     long total = 0, flip_total = 0;
     for (int i = 0; i < nc; i++) total += (long)(cx1[i] - cx0[i]) * (cy1[i] - cy0[i]);
     if (g_tolerant && !fast_scroll) for (int i = 0; i < ns; i++) flip_total += (long)(sx1[i] - sx0[i]) * (sy1[i] - sy0[i]);
@@ -3277,6 +3413,8 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             snprintf(fb2path, sizeof(fb2path), "%s", pf);
             /* tell hwcomposer.kindle that this bridge shows page 2: without <dir of shm>/fb2.ok it leaves frames with a dim
                layer to GLES (a bridge that read "P 2" as page 0 showed none of the app's later frames, see hwc_kindle.c) */
+            strcpy(sl, "/fb.lock");
+            lock_open(pf);
             strcpy(sl, "/fb2.ok");
             int okfd = open(pf, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
             if (okfd >= 0) close(okfd);
@@ -3473,6 +3611,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 if (scroll_raw_y8) {
                     scroll_raw_y8 = 0;
                     if (!g_rot) {
+                        rlock();   /* (no TEARCHECK here) */
                         int cy0 = big ? 0 : (lf_on && y0 > 0 ? y0 - 1 : y0);
                         int cy1 = big ? H : (lf_on && y1 < H ? y1 + 1 : y1);
                         if (color_active()) {
@@ -3487,6 +3626,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                             rgba_to_y8_opaque(page_base(fbmem, last_page), W * 4, 0, cy0, W, cy1 - cy0, cur_y8 + (size_t)cy0 * W);
                             lightf_pass(cur_y8, W, W, H, cy0, cy1);
                         }
+                        runlock(0);
                     }
                 }
                 if (g_tlog) fprintf(stderr, "[%lld] epd: scroll cleanup %dx%d+%d+%d\n", nowt, x1 - x0, y1 - y0, x0, y0);
@@ -3752,8 +3892,14 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 fprintf(stderr, "[%lld] epd: stats sent=%lu flash=%lu qpass=%lu scroll_frames=%lu scroll_clean=%lu scroll_held=%lu gcn=%lu newwin=%lu text_nodither=%lu tile_dither=%lu adaptive=%d state=%d ema=%d/%d/%d adapt_skip=%lu fastpage=%lu\n",
                         now_ms(), n_sent, n_flash, n_qpass, n_scroll_frames, n_scroll_clean, n_scroll_held, n_gcn, n_newwin, n_text_nodither, n_tile_dither,
                         g_adaptive, g_adapt_state, ed, ed4, eg, n_adapt_skip, n_adapt_fastpage);
+                fprintf(stderr, "[%lld] epd: fb.lock %s tearlock=%d torn=%lu reader_waits=%lu (max %lld ms) reader_timeouts=%lu writer_waits=%u writer_timeouts=%u\n",
+                        now_ms(), g_lk ? "on" : "none", g_tearlock, n_torn, n_rwait, lk_wait_max, n_rtimeout,
+                        g_lk ? g_lk[LK_WWAIT] : 0u, g_lk ? g_lk[LK_WTIMEOUT] : 0u);
             }
             else if (!strncmp(line, "NOFLIP", 6)) { int v; if (sscanf(line + 6, "%d", &v) == 1 && v >= 0 && v <= 5000) noflip_until = now_ms() + v; }
+            else if (!strncmp(line, "TEARLOCK", 8)) { int v; if (sscanf(line + 8, "%d", &v) == 1) { g_tearlock = v != 0; fprintf(stderr, "epd: fb.lock %s\n", g_tearlock ? "on" : "off (torn reads only counted)"); } }
+            else if (!strncmp(line, "TEARCHECK", 9)) { int v; if (sscanf(line + 9, "%d", &v) == 1) g_tearcheck = v != 0; }
+            else if (!strncmp(line, "TEARDUMP", 8)) { int v; if (sscanf(line + 8, "%d", &v) == 1) g_teardump = v < 0 ? 0 : v > 50 ? 50 : v; }
             else if (!strncmp(line, "SETTLE2", 7)) { int v; if (sscanf(line + 7, "%d", &v) == 1 && v >= 0 && v <= 400) settle_first = v; }
             else if (!strncmp(line, "SCROLLDU", 8)) { int v; if (sscanf(line + 8, "%d", &v) == 1 && v >= 0 && v <= 5000) { burst_du_ms = waiter_on ? v : 0; if (!v) burst_dirty = 0; } }
             else if (!strncmp(line, "IMG", 3)) {

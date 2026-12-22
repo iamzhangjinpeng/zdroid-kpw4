@@ -172,6 +172,85 @@ wifi_powersave_tick() {
     fi
 }
 
+# --- 4b. Wi-Fi 唤醒重连与 hostnet 假连接自愈（针对 KPW4 hostnet 唤醒重建 wlan0 导致 Android 断网）---
+net_host_up() {
+    if [ -r /sys/class/net/wlan0/operstate ]; then
+        read -r _nh_op < /sys/class/net/wlan0/operstate 2>/dev/null || _nh_op=
+        case "$_nh_op" in down|dormant|notpresent) return 1 ;; esac
+    fi
+    if command -v ip >/dev/null 2>&1; then
+        ip -4 addr show dev wlan0 2>/dev/null \
+            | awk '$1 == "inet" && $2 !~ /^(0\.|127\.|169\.254\.)/ { f=1; exit } END { exit !f }'
+    else
+        ifconfig wlan0 2>/dev/null \
+            | awk '/inet addr:/ { sub(/.*inet addr:/, ""); sub(/[[:space:]].*/, ""); if ($0 !~ /^(0\.|127\.|169\.254\.)/) { f=1; exit } } END { exit !f }'
+    fi
+}
+
+hostnet_eth_kick() {
+    [ -f "$W/booted" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] || return 1
+    _hk_s=$(adb_sh_t 10 'dumpsys ethernet' 2>/dev/null | tr -d '\r')
+    printf '%s\n' "$_hk_s" | grep -q 'Link state: down' || printf '%s\n' "$_hk_s" | grep -q 'NetworkAgent: null' || return 1
+    printf '%s\n' "$_hk_s" | grep -q 'IP assignment: DHCP' && printf '%s\n' "$_hk_s" | grep -q 'Proxy settings: NONE' || return 1
+    adb_sh_t 10 'service call ethernet 2 i32 1 s16 UNASSIGNED s16 NONE' >/dev/null 2>&1 || true
+    sleep 2
+    adb_sh_t 10 'service call ethernet 2 i32 1 s16 DHCP s16 NONE' >/dev/null 2>&1 || true
+    t "net: android ethernet stuck ($(printf '%s\n' "$_hk_s" | grep -m1 -E 'Link state|NetworkAgent' | sed 's/^ *//')), restarted"
+    return 0
+}
+
+wifi_wake_heal_bg() { # resume | user
+    [ -f "$W/booted" ] || return 0
+    alive "$W/netheal.pid" && return 0
+    _nh_why=${1:-resume}
+    (
+        trap 'rm -f "$W/netheal.pid"' EXIT
+        echo $$ > "$W/netheal.pid"
+        if [ "$_nh_why" = resume ] && ! net_host_up; then
+            [ -f "$W/wifi.useroff" ] && exit 0
+            [ "$(wifi_state 2>/dev/null)" != 1 ] && [ ! -f "$W/wifi.wason" ] && exit 0
+        fi
+        _nh_nudged=0; _nh_busy=0; _nh_lastn=-10; _nh_i=0
+        while ! net_host_up && [ "$_nh_i" -lt 15 ]; do
+            [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" != saver ] || exit 0
+            if [ "$_nh_why" = resume ] && [ "$_nh_nudged" -lt 2 ]; then
+                _nh_wpa=
+                command -v wpa_cli >/dev/null 2>&1 && _nh_wpa=$(zd_timeout 2 wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p' | head -n 1)
+                _nh_cm=
+                [ -z "$_nh_wpa" ] && _nh_cm=$(zd_timeout 2 lipc-get-prop -s com.lab126.wifid cmState 2>/dev/null)
+                _nh_assoc=0
+                case "$_nh_wpa" in SCANNING|AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED) _nh_assoc=1 ;; esac
+                case "$_nh_cm" in CONNECTING|PENDING|ASSOCIATING) _nh_assoc=1 ;; esac
+                if [ "$_nh_assoc" = 1 ]; then
+                    _nh_busy=$((_nh_busy + 1))
+                else
+                    _nh_busy=0
+                fi
+                if { [ "$_nh_assoc" = 0 ] && [ $((_nh_i - _nh_lastn)) -ge 5 ]; } \
+                   || { [ "$_nh_nudged" = 0 ] && [ "$_nh_busy" -gt 5 ]; }; then
+                    _nh_nudged=$((_nh_nudged + 1)); _nh_lastn=$_nh_i
+                    if [ "$(wifi_state 2>/dev/null)" = 1 ]; then
+                        t "net(resume): wifi down (${_nh_wpa:-${_nh_cm:-idle}}), nudging wifid/cmd (#$_nh_nudged)"
+                        zd_timeout 5 lipc-set-prop com.lab126.cmd ensureConnection "wifi" >/dev/null 2>&1 || true
+                        zd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 1 >/dev/null 2>&1 || true
+                    elif [ -f "$W/wifi.wason" ] && [ ! -f "$W/wifi.useroff" ]; then
+                        t "net(resume): wifi was on before sleep, re-enabling"
+                        wifi_set 1
+                    fi
+                fi
+            fi
+            sleep 2
+            _nh_i=$((_nh_i + 1))
+        done
+        [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" != saver ] || exit 0
+        if net_host_up; then
+            type hostnet_write >/dev/null 2>&1 && hostnet_write >/dev/null 2>&1 || true
+            hostnet_eth_kick || true
+            status_write >/dev/null 2>&1 || true
+        fi
+    ) </dev/null >>"$LOG" 2>&1 3>&- &
+}
+
 # --- 5. vdmemd 启动与宿主进程 OOM 保护 ---
 vdmemd_start() {
     [ -x "$ZD/bin/vdmemd" ] && ! alive "$W/vdmemd.pid" || return 0
@@ -227,7 +306,10 @@ cmd_listen() {
                         zd_timeout 5 lipc-set-prop -i com.lab126.powerd flIntensity "$_a" 2>/dev/null || true ;;
                 esac ;;
             wifi)
-                case "$_a" in 0|1) wifi_set "$_a"; status_write ;; esac ;;
+                case "$_a" in
+                    0) touch "$W/wifi.useroff" 2>/dev/null || true; wifi_set 0; status_write ;;
+                    1) rm -f "$W/wifi.useroff" 2>/dev/null || true; wifi_set 1; status_write; wifi_wake_heal_bg user ;;
+                esac ;;
             panel)
                 if [ "${NATIVE_PANEL:-0}" = 1 ] && [ -x "$ZD/bin/vdminipanel" ] && ! alive "$W/minipanel.pid"; then
                     ( status_write
@@ -420,6 +502,14 @@ watchdog_loop() {
 
         # 积极 Wi-Fi 省电
         wifi_powersave_tick
+
+        # 定期检查 Android hostnet 假连接（每 3 分钟一次，仅当宿主 wlan0 正常有 IP 且未在重连中）
+        if [ $((_now - ${_eth_t:-0})) -ge 180 ]; then
+            _eth_t=$_now
+            if net_host_up && ! alive "$W/netheal.pid"; then
+                ( hostnet_eth_kick ) </dev/null >>"$LOG" 2>&1 3>&- &
+            fi
+        fi
 
         # 充电且空闲时自动触发微信读书热点 AOT（满 7 天 + --check-prof true 去重，推迟时下轮自动重试）
         if [ "${AOT_ON_CHARGE:-1}" = 1 ] && [ ! -f "$W/aot.done" ] && ! alive "$W/aot.pid"; then

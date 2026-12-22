@@ -111,7 +111,7 @@ rm -f "$W/vdmemd.pid"
 
 # 停止宿主辅助进程及其非祖先子进程
 _kill_list=""
-for _f in minipanel watchdog sleep cmd afterboot aot dedup shutw; do
+for _f in minipanel watchdog sleep cmd afterboot aot dedup shutw netheal; do
     _p=$(cat "$W/$_f.pid" 2>/dev/null)
     [ -n "$_p" ] || continue
     for _c in $(pgrep -P "$_p" 2>/dev/null); do
@@ -126,7 +126,7 @@ if [ -n "$_kill_list" ]; then
     usleep 400000 2>/dev/null || sleep 1
     for _p in $_kill_list; do kill -9 "$_p" 2>/dev/null || true; done
 fi
-for _f in minipanel watchdog sleep cmd afterboot aot dedup shutw; do rm -f "$W/$_f.pid"; done
+for _f in minipanel watchdog sleep cmd afterboot aot dedup shutw netheal; do rm -f "$W/$_f.pid"; done
 
 # 在删除 $W/pid 之前记录容器 rootfs 身份
 _croot=$(container_root_id)
@@ -189,7 +189,7 @@ rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W
       "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
       "$W/lastinput" "$W/lastpoke" "$W/touchtrace.on" "$W/touchtrace.last" "$W/touchtrace.log" "$W/ui.ready" \
       "$W/dedup.dio_skip" "$W/storage.msg" "$W/wcover.out" "$W/wcover.stuck" \
-      "$W/wifi.stat" "$W/wifi.idle0" "$W/aot.tried" "$W/aot.done" "$W/aot.next" "$W/installing" \
+      "$W/wifi.stat" "$W/wifi.idle0" "$W/wifi.wason" "$W/wifi.useroff" "$W/netheal.pid" "$W/aot.tried" "$W/aot.done" "$W/aot.next" "$W/installing" \
       "$W/hosts" "$W/cmdline" "$W/gestures" "$W/inject" "$W/weread.act" "$W/fb0.rotate.orig" "$W/epd.log" \
       "$W/input.log" "$W/input.err" "$W/vdmemd.log" "$W/vdmemd.restarts" "$W/minipanel.log" "$W/shutw.log"
 
