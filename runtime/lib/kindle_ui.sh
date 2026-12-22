@@ -316,11 +316,9 @@ fw_cold_wait() {
             _fc_ph=$_fc_p; _fc_pt=$_fc_now
             t "fw: cold start reached step $_fc_p after ${_fc_e}s"
         fi
-        # 书库程序已经起来/主页出现后立刻停掉补画进程，避免盖住刚画出的书架
-        if [ "$_fc_ph" -ge 4 ]; then
-            _fw_stop_splash
-        fi
+        # 书库程序 LIPC 就绪（step 5）后再停掉补画进程，避免 step 4->5 初始化期间露出几秒白屏
         if [ "$_fc_ph" -ge 5 ]; then
+            _fw_stop_splash
             _fc_tsec=$_fc_e
             t "fw: kindle library up after ${_fc_e}s"
             return 0
