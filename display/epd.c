@@ -606,6 +606,16 @@ static int vswipe_block(void)
 {
     return vswipe_t && now_ms() - vswipe_t < VSWIPE_BLOCK_MS;
 }
+/* 微信读书点开评论、评论加载、关评论都播翻页动画：动画只给刚翻过页后的变化（横向滑动/两侧点按），中间/工具栏 NOFLIP 清掉 */
+#define TURN_ANIM_MS 2000
+/* 评论气泡在两旁时，点它会被当成点两侧翻页（DIR 12/13）；点按窗口缩短到 900ms，且一次翻页只播一次动画 */
+#define TAP_ANIM_MS 900
+static long long turn_t = 0;
+static int turn_win = TURN_ANIM_MS;
+static int turn_recent(void)
+{
+    return turn_t && now_ms() - turn_t < turn_win;
+}
 static int page_like(int x0, int y0, int x1, int y1, int rows)
 {
     long long t = now_ms();
@@ -677,10 +687,13 @@ static int maybe_animate(FBInkConfig *c, int w, int h, int flash)
     }
     if (anim_mode == 0) return 0;
     if (vswipe_block()) return 0;   /* #141: a vertical swipe / scroll is never a page turn */
+    if (now_ms() < noflip_until) return 0;   /* #244: 中间点按（评论/菜单）或键盘弹出不是翻页 */
+    if (!turn_recent()) return 0;            /* 只有刚翻页后的变化才播动画（评论晚加载不是翻页） */
     if (anim_steps < 1) anim_steps = 1;
     if (anim_steps > MTK_MAX_SWIPE) anim_steps = MTK_MAX_SWIPE;
     int want = one || ((long)w * h > (long)W * H * anim_min_pct / 100);
     if (!want || w < anim_steps || h < anim_steps) return 0;
+    turn_t = 0;   /* 一次翻页只播一次动画 */
     swipe_steps = anim_steps;
     int dir = anim_dir;
     switch (anim_mode) {
@@ -710,7 +723,10 @@ static int imx_swipe_draw(const uint8_t *gray_src, int x, int y, int w, int h, F
 {
     if (g_is_mtk || flash || anim_mode <= 0) return 0;
     if (vswipe_block()) return 0;   /* #141: a vertical swipe / scroll is never a page turn */
+    if (now_ms() < noflip_until) return 0;   /* #244: 中间点按或键盘弹出不是翻页 */
+    if (!turn_recent()) return 0;
     if ((long)w * h <= (long)W * H * anim_min_pct / 100) return 0;
+    turn_t = 0;   /* 一次翻页只播一次动画 */
     int n = anim_steps / 2;
     if (n < 4) n = 4;
     if (n > 8) n = 8;
@@ -2750,6 +2766,8 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         else hint_until = 0;
         int over_rm = total * 100 >= (long)W * H * rm;
         frame_big = over_rm && (is_page || total * 100 >= (long)W * H * 85);
+        /* #265（微信读书查词/工具栏）：NOFLIP 窗口内的整屏变化是打开/关掉页面，不是翻页，用不闪的 GL16 而不是整屏 REAGL */
+        if (frame_big && now_ms() < noflip_until && !(hint_until && now_ms() < hint_until)) frame_big = 0;
         frame_sheet = over_rm && !frame_big;
         if (rm != reagl_min && g_tlog)
             fprintf(stderr, "[%lld] epd: hint reagl-min %d%% (changed %ld%%)\n", now_ms(), rm, total * 100 / ((long)W * H));
@@ -3799,8 +3817,8 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                        becomes the direction of the next animated page (mode 1 slid pages up / down, mode 6 / 7
                        turned it into a left / right turn) */
                     if (d == 0 || d == 1) vswipe_t = now_ms();
-                    else if (d == 2 || d == 3) { anim_dir_raw = d; anim_dir = d; vswipe_t = 0; }
-                    else if (d >= 10 && d <= 13) { anim_dir_raw = d; anim_dir = d - 10; vswipe_t = 0; }
+                    else if (d == 2 || d == 3) { anim_dir_raw = d; anim_dir = d; vswipe_t = 0; turn_t = now_ms(); turn_win = TURN_ANIM_MS; }
+                    else if (d >= 10 && d <= 13) { anim_dir_raw = d; anim_dir = d - 10; vswipe_t = 0; turn_t = now_ms(); turn_win = TAP_ANIM_MS; }
                 }
             }
             else if (!strncmp(line, "ANIMHOLD", 8)) {   /* ANIMHOLD <ms>: page-slide hold quiet window (0 = off); checked before ANIM */
@@ -3896,7 +3914,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                         now_ms(), g_lk ? "on" : "none", g_tearlock, n_torn, n_rwait, lk_wait_max, n_rtimeout,
                         g_lk ? g_lk[LK_WWAIT] : 0u, g_lk ? g_lk[LK_WTIMEOUT] : 0u);
             }
-            else if (!strncmp(line, "NOFLIP", 6)) { int v; if (sscanf(line + 6, "%d", &v) == 1 && v >= 0 && v <= 5000) noflip_until = now_ms() + v; }
+            else if (!strncmp(line, "NOFLIP", 6)) { int v; if (sscanf(line + 6, "%d", &v) == 1 && v >= 0 && v <= 5000) { noflip_until = now_ms() + v; turn_t = 0; } }
             else if (!strncmp(line, "TEARLOCK", 8)) { int v; if (sscanf(line + 8, "%d", &v) == 1) { g_tearlock = v != 0; fprintf(stderr, "epd: fb.lock %s\n", g_tearlock ? "on" : "off (torn reads only counted)"); } }
             else if (!strncmp(line, "TEARCHECK", 9)) { int v; if (sscanf(line + 9, "%d", &v) == 1) g_tearcheck = v != 0; }
             else if (!strncmp(line, "TEARDUMP", 8)) { int v; if (sscanf(line + 8, "%d", &v) == 1) g_teardump = v < 0 ? 0 : v > 50 ? 50 : v; }
@@ -4072,7 +4090,8 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                that one's safety deadline. */
             long long nowt2 = now_ms();
             if (launch_until) {
-                int blank = nowt2 < launch_until && mode != M_FULL && prev_valid && page_blank(fbmem, page);
+                /* 真正的首屏如果接近空白（深色主题/空搜索页）不能被整个 LAUNCH 窗口挡住：第一帧空白后最多 2.5 秒就放行 */
+                int blank = nowt2 < launch_until && !(launch_t0 && nowt2 - launch_t0 > 2500) && mode != M_FULL && prev_valid && page_blank(fbmem, page);
                 if (g_tlog) fprintf(stderr, "[%lld] epd: launch frame: content rows %d.%d%% -> %s\n", nowt2, launch_rows / 10, launch_rows % 10, blank ? "blank" : "content");
                 /* content in the first moments after LAUNCH, before any flat frame, is still the old picture being
                    redrawn (the icon that was pressed, the previous app's last frame): keep waiting for the app */

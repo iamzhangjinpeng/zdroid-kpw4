@@ -73,7 +73,13 @@ settings_apply_live() {
 # --- 3. 返回 Kindle / 彻底关闭 / 重启 ---
 do_exit() {
     touch "$W/exit.ack" 2>/dev/null || true
-    mkdir "$W/exiting" 2>/dev/null || return 0
+    if ! mkdir "$W/exiting" 2>/dev/null; then
+        _ex_pid=$(cat "$W/exiting/pid" 2>/dev/null)
+        if [ -n "$_ex_pid" ] && kill -0 "$_ex_pid" 2>/dev/null; then return 0; fi
+        rm -rf "$W/exiting" 2>/dev/null || true
+        mkdir "$W/exiting" 2>/dev/null || return 0
+    fi
+    echo $$ > "$W/exiting/pid" 2>/dev/null || true
     exec 3>&- 2>/dev/null || true
     zd_load_conf
     t "daemon: return to kindle requested (RETURN_MODE=$RETURN_MODE)"
@@ -449,6 +455,34 @@ var_guard() {
 }
 
 # --- 7. 超轻看门狗（60s 周期，彻底移除 dumpsys window 与高频 fork）---
+# 触摸前端意外退出：重启 input_start，并把新 uinput 设备节点建成容器 /dev/input/event20+（Android EventHub 只在目录出现新文件时重开设备）
+input_watchdog_restart() {
+    _ir_n=$(cat "$W/input.restarts" 2>/dev/null || echo 0)
+    if [ "${_ir_n:-0}" -ge 3 ] 2>/dev/null; then return 0; fi
+    echo $((_ir_n + 1)) > "$W/input.restarts" 2>/dev/null || true
+    t "watchdog: touch front end died, restarting ($((_ir_n + 1))/3); last log: $(tail -n 2 "$W/input.log" 2>/dev/null | tr '\n' ' ')"
+    cp -f "$W/input.log" "$W/input.log.crashed" 2>/dev/null || true
+    input_start || { t "watchdog: touch front end restart failed"; return 1; }
+    _ir_root=$(cat "$W/pid" 2>/dev/null)
+    _ir_ci="/proc/$_ir_root/root/dev/input"
+    [ -n "$_ir_root" ] && [ -d "$_ir_ci" ] || return 0
+    for _ir_e in $(cat "$W/input.nodes" 2>/dev/null); do
+        case "$_ir_e" in event2[0-9]|event3[0-9]) rm -f "$_ir_ci/$_ir_e" 2>/dev/null || true ;; esac
+    done
+    : > "$W/input.nodes" 2>/dev/null || true
+    _ir_j=20
+    for _ir_d in "$KFB_TOUCH" "$KFB_KEYS_VIRT"; do
+        [ -n "$_ir_d" ] || continue
+        _ir_dn=$(cat "/sys/class/input/${_ir_d##*/}/dev" 2>/dev/null)
+        while [ -e "$_ir_ci/event$_ir_j" ] && [ "$_ir_j" -lt 39 ]; do _ir_j=$((_ir_j + 1)); done
+        [ -n "$_ir_dn" ] && mknod -m 666 "$_ir_ci/event$_ir_j" c "${_ir_dn%%:*}" "${_ir_dn##*:}" 2>/dev/null \
+            && echo "event$_ir_j" >> "$W/input.nodes" 2>/dev/null || true
+        _ir_j=$((_ir_j + 1))
+    done
+    t "watchdog: touch front end restarted: $KFB_TOUCH / ${KFB_KEYS_VIRT:--} handed to android as $(tr '\n' ' ' < "$W/input.nodes" 2>/dev/null)"
+    return 0
+}
+
 watchdog_loop() {
     _lmk_t=0
     _tick=0
@@ -481,6 +515,20 @@ watchdog_loop() {
         alive "$W/cmd.pid" || { cmd_listen & echo $! > "$W/cmd.pid"; }
         alive "$W/epd.pid" || { t "watchdog: epd died, restarting"; display_start; epd_send REDRAW || true; }
         alive "$W/sleep.pid" || { sleep_watch & echo $! > "$W/sleep.pid"; }
+        if [ -f "$W/input.pid" ] && ! alive "$W/input.pid" && [ ! -f "$W/frozen" ] && [ ! -d "$W/exiting" ]; then
+            input_watchdog_restart
+        fi
+        # KINDLE_UI=stop 期间 vdkaf 顶替 com.lab126.kaf：异常退出后电源键会失灵，立即拉起（每次启动最多 5 次）
+        if [ "$(cat "$FWD/mode" 2>/dev/null)" = stop ] && [ -f "$W/vdkaf.pid" ] && ! alive "$W/vdkaf.pid" \
+           && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ ! -f "$W/restarting" ] && [ ! -d "$W/exiting" ]; then
+            _vk_n=$(cat "$W/vdkaf.restarts" 2>/dev/null || echo 0)
+            if [ "${_vk_n:-0}" -lt 5 ] 2>/dev/null; then
+                echo $((_vk_n + 1)) > "$W/vdkaf.restarts" 2>/dev/null || true
+                t "watchdog: vdkaf died, restarting ($((_vk_n + 1))/5)"
+                vdkaf_start
+                host_oom_protect
+            fi
+        fi
         # Mode 2 写 dedup.dio_skip 且不建 dedup.pid：平时跳过，每 5 tick 再确认仍为 direct I/O
         if ! alive "$W/dedup.pid"; then
             if [ ! -f "$W/dedup.dio_skip" ] || [ $((_tick % 5)) -eq 0 ]; then

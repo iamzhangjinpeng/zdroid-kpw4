@@ -184,9 +184,10 @@ if [ -z "$STALE" ] && [ -z "$SHUT" ] && [ -d "$ZD/logs" ]; then
 fi
 
 # 清理运行时 tmpfs 状态
-rm -rf "$X" "$FZ" "$W/alarmfix" "$W/exiting" "$W/thawing" "$W/stop-bundle"
+rm -rf "$X" "$FZ" "$W/alarmfix" "$W/exiting" "$W/thawing" "$W/stop-bundle" "$W/sleep.lock"
 rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W/saver.t0" \
-      "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* \
+      "$W/splash.on" "$W/exit.ack" "$W/restarting" "$W/sleep.cur" "$W/sleep.ev."* "$W/sleep.powerd_stuck" "$W/usb.evt" \
+      "$W/input.nodes" "$W/input.restarts" "$W/vdkaf.restarts" "$W/unusable.since" \
       "$W/lastinput" "$W/lastpoke" "$W/touchtrace.on" "$W/touchtrace.last" "$W/touchtrace.log" "$W/ui.ready" \
       "$W/dedup.dio_skip" "$W/storage.msg" "$W/wcover.out" "$W/wcover.stuck" \
       "$W/wifi.stat" "$W/wifi.idle0" "$W/wifi.wason" "$W/wifi.useroff" "$W/netheal.pid" "$W/aot.tried" "$W/aot.done" "$W/aot.next" "$W/installing" \

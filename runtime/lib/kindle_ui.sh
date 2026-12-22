@@ -116,6 +116,8 @@ framework_stop() {
     : > "$FWD/stopped"
     rm -f "$FWD/stopdone" "$FWD/abort"
     touch "$FWD/paused"
+    stat -c %Y /mnt/base-us/documents > "$W/docs.mtime" 2>/dev/null || true
+    fw_docs_mark
 
     _mode=${KINDLE_UI:-freeze}
     if [ "$_mode" = stop ]; then
@@ -206,6 +208,155 @@ fw_chroot_dedupe() {
     done
 }
 
+# Kindle 自己的崩溃转储（<进程>_<pid>_<版本>_crash_<月>_<日>_<时.分.秒>_<年>.tgz/txt/mbp1/.sdr）
+fw_is_crash_dump() { # basename
+    echo "$1" | grep -qE '^[A-Za-z][A-Za-z0-9.-]*_[0-9]+_[^/]*_crash_[A-Z][a-z][a-z]_[0-9]{1,2}_[0-9]{2}\.[0-9]{2}\.[0-9]{2}_[0-9]{4}\.(tgz|txt|mbp1|sdr)$'
+}
+
+# 回到 Kindle 时挪走书库目录里的 Kindle 崩溃转储，只留最近 6 份，避免污染书库与触发整库重扫
+fw_tidy_crash() {
+    _tc_d=/mnt/base-us/documents; _tc_k="$ZD/kindle-crash"; _tc_n=0
+    for _tc_f in "$_tc_d"/*_crash_*.tgz "$_tc_d"/*_crash_*.txt "$_tc_d"/*_crash_*.mbp1; do
+        [ -f "$_tc_f" ] || continue
+        fw_is_crash_dump "${_tc_f##*/}" || continue
+        mkdir -p "$_tc_k" 2>/dev/null || return 0
+        mv -f "$_tc_f" "$_tc_k/" 2>/dev/null && _tc_n=$((_tc_n + 1))
+        _tc_b=${_tc_f%.*}; [ -d "$_tc_b.sdr" ] && rm -rf "$_tc_b.sdr"
+    done
+    for _tc_s in "$_tc_d"/*_crash_*.sdr; do
+        [ -d "$_tc_s" ] || continue; fw_is_crash_dump "${_tc_s##*/}" || continue
+        _tc_b=${_tc_s%.sdr}
+        [ -e "$_tc_b.tgz" ] || [ -e "$_tc_b.txt" ] || [ -e "$_tc_b.mbp1" ] || rm -rf "$_tc_s"
+    done
+    [ -d "$_tc_k" ] && ls -t "$_tc_k" 2>/dev/null | tail -n +7 | while read -r _tc_x; do rm -f "$_tc_k/$_tc_x"; done
+    [ "$_tc_n" -gt 0 ] && { t "fw: moved $_tc_n Kindle crash file(s) out of documents to $_tc_k"; lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; }
+    return 0
+}
+
+# 暂停 Kindle 时在内存里记时间标记和书库文件清单，回来时只重扫 Android 运行期间新增/改过的文件
+fw_docs_mark() {
+    rm -f "$W/docs.list" "$W/docs.list.t" "$W/docs.new"
+    : > "$W/docs.mark" 2>/dev/null || return 0
+    ( cd /mnt/base-us 2>/dev/null && find documents -type f 2>/dev/null | grep -v -e '\.sdr/' -e '/\.' > "$W/docs.list.t" && mv -f "$W/docs.list.t" "$W/docs.list" ) </dev/null >/dev/null 2>&1 &
+    return 0
+}
+
+fw_docs_rescan() { # W dm0 dm1
+    _fdr_w=$1; _fdr_full=
+    if [ ! -f "$_fdr_w/docs.mark" ]; then
+        [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] && _fdr_full="no mark to compare with"
+    else
+        ( cd /mnt/base-us 2>/dev/null && find documents -type f -newer "$_fdr_w/docs.mark" 2>/dev/null ) \
+            | grep -v -e '\.sdr/' -e '/\.' -e '\.part$' -e '\.partial$' -e '\.tmp$' > "$_fdr_w/docs.new" 2>/dev/null
+        _fdr_n=0; _fdr_c=0; _fdr_gone=0
+        while IFS= read -r _fdr_f; do
+            fw_is_crash_dump "${_fdr_f##*/}" && { _fdr_c=$((_fdr_c + 1)); continue; }
+            _fdr_n=$((_fdr_n + 1))
+        done < "$_fdr_w/docs.new"
+        if [ -s "$_fdr_w/docs.list" ]; then
+            while IFS= read -r _fdr_f; do
+                [ -e "/mnt/base-us/$_fdr_f" ] || { _fdr_gone=1; break; }
+            done < "$_fdr_w/docs.list"
+        fi
+        # vfat 修改时间只精确到 2 秒：目录变了却没找到新文件时宁可整库重扫
+        [ -z "$_fdr_full" ] && [ "$_fdr_n" = 0 ] && [ "$_fdr_c" = 0 ] && [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] \
+            && _fdr_full="library changed, nothing new found"
+        [ "$_fdr_gone" = 1 ] && _fdr_full="files were removed"
+        [ "$_fdr_n" -gt 30 ] && _fdr_full="$_fdr_n files changed"
+        if [ -z "$_fdr_full" ] && [ "$_fdr_n" -gt 0 ]; then
+            while IFS= read -r _fdr_f; do
+                fw_is_crash_dump "${_fdr_f##*/}" && continue
+                lipc-set-prop com.lab126.scanner reScanFile "/mnt/us/$_fdr_f" 2>/dev/null
+            done < "$_fdr_w/docs.new"
+            t "fw: asked the Kindle indexer to look at $_fdr_n new / changed file(s) in documents"
+        fi
+    fi
+    if [ -n "$_fdr_full" ]; then
+        lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null
+        t "fw: full library rescan ($_fdr_full)"
+    fi
+    rm -f "$_fdr_w/docs.mark" "$_fdr_w/docs.list" "$_fdr_w/docs.list.t" "$_fdr_w/docs.new"
+    return 0
+}
+
+# 把随着框架停掉、还没回来的 Kindle 服务逐个起回去
+fw_restore_running() {
+    [ -s "$FWD/running0" ] || return 0
+    _rr_now=" $(fw_running | tr '\n' ' ') "; _rr_n=0
+    for _rr_s in $(cat "$FWD/running0" 2>/dev/null); do
+        case "$_rr_s" in stackdumpd) continue ;; esac
+        case "$_rr_now" in *" $_rr_s "*) continue ;; esac
+        rm -f "/var/run/upstart/$_rr_s.restarts" "/var/local/upstart/$_rr_s.restarts" 2>/dev/null || true
+        echo "$_rr_s" >> "$FWD/restored"
+        zd_timeout 10 start "$_rr_s" >/dev/null 2>&1 && _rr_n=$((_rr_n + 1))
+    done
+    t "fw: $_rr_n dependent kindle services restarted"
+}
+
+# Kindle 界面冷启动（stop 模式）等待：按真实步骤监控并自愈（90s 未启动重 start；超时 restart framework 一次；总超时放弃）
+fw_cold_wait() {
+    _fc_t0=$(date +%s); _fc_ph=0; _fc_pt=$_fc_t0; _fc_rs=; _fc_st=; _fc_kst=; _fc_kpp=
+    [ -f /etc/upstart/kppmainapp.conf ] && _fc_kpp=1
+    if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)" -lt 350000 ] 2>/dev/null; then
+        _fc_max=${FW_COLD_MAX:-720}; _fc_rsat=${FW_COLD_RESTART:-420}
+    else
+        _fc_max=${FW_COLD_MAX:-600}; _fc_rsat=${FW_COLD_RESTART:-300}
+    fi
+    while :; do
+        _fc_now=$(date +%s); _fc_e=$((_fc_now - _fc_t0)); _fc_p=1
+        pidof cvm >/dev/null 2>&1 && _fc_p=2
+        [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && _fc_p=3
+        if [ -n "$_fc_kpp" ]; then
+            initctl status kppmainapp 2>/dev/null | grep -q 'start/' && _fc_p=4
+            [ "$_fc_p" -ge 4 ] && lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go && _fc_p=5
+        elif [ "$_fc_p" -ge 3 ]; then
+            _fc_p=5
+        fi
+        if [ "$_fc_p" -gt "$_fc_ph" ]; then
+            _fc_ph=$_fc_p; _fc_pt=$_fc_now
+            t "fw: cold start reached step $_fc_p after ${_fc_e}s"
+        fi
+        # 书库程序已经起来/主页出现后立刻停掉补画进程，避免盖住刚画出的书架
+        if [ "$_fc_ph" -ge 4 ]; then
+            _fw_stop_splash
+        fi
+        if [ "$_fc_ph" -ge 5 ]; then
+            _fc_tsec=$_fc_e
+            t "fw: kindle library up after ${_fc_e}s"
+            return 0
+        fi
+        fw_hold_stackdumpd
+        # 框架加载完 20 秒、framework_setup 也完成还没起 kppmainapp：自己补起（不能比登录服务早，否则显示“欢迎使用 Kindle”）
+        if [ -n "$_fc_kpp" ] && [ "$_fc_ph" -eq 3 ] && [ -z "$_fc_kst" ] && [ $((_fc_now - _fc_pt)) -ge 20 ] \
+           && grep -qx kppmainapp "$FWD/stopped" 2>/dev/null && ! initctl status framework_setup 2>/dev/null | grep -q 'start/'; then
+            _fc_kst=1
+            t "fw: library app not started by upstart 20 s after framework came up: starting it"
+            ( start kppmainapp >/dev/null 2>&1 & )
+        fi
+        if [ "$_fc_ph" -le 1 ] && [ -z "$_fc_st" ] && [ "$_fc_e" -ge 90 ] && ! initctl status framework 2>/dev/null | grep -q 'start/'; then
+            _fc_st=1
+            t "fw: framework job not running 90 s after start: starting it again"
+            rm -f /var/run/upstart/framework.restarts /var/local/upstart/framework.restarts 2>/dev/null || true
+            ( start framework >/dev/null 2>&1 & )
+        fi
+        if [ "$_fc_ph" -le 2 ] && [ -z "$_fc_rs" ] && [ "$_fc_e" -ge "$_fc_rsat" ]; then
+            _fc_rs=1
+            t "fw: framework still not up after ${_fc_e}s: restarting it once"
+            printf '%s\n' "正在重新启动 Kindle 界面，请稍候…" > "$FWD/progress" 2>/dev/null || true
+            rm -f /var/run/upstart/framework.restarts /var/local/upstart/framework.restarts 2>/dev/null || true
+            ( restart framework >/dev/null 2>&1 || { stop framework >/dev/null 2>&1; start framework >/dev/null 2>&1; } ) </dev/null >/dev/null 2>&1 &
+        fi
+        if [ "$_fc_e" -ge "$_fc_max" ]; then
+            t "fw: kindle ui still not up after ${_fc_e}s (step $_fc_ph): giving up the wait"
+            printf '%s\n' "Kindle 界面还没有回来，请长按电源键重启" > "$FWD/progress" 2>/dev/null || true
+            _fw_stop_splash
+            zd_splash "Kindle 界面恢复超时，请长按电源键约 15 秒重启（书和设置不会丢）" 32
+            return 1
+        fi
+        sleep 2
+    done
+}
+
 framework_start() {
     pm_pending_guard
     framework_paused || return 0
@@ -222,9 +373,15 @@ framework_start() {
     fi
 
     _mode=$(cat "$FWD/mode" 2>/dev/null)
+    NOFW=
+    case "$_mode" in stop|stopfail) NOFW=1 ;; esac
+
+    # 保存当前书库目录时间，回来时配合 docs.mark 只重扫 Android 运行期间变化过的文件
+    _dm0=$(cat "$W/docs.mtime" 2>/dev/null)
+    _dm1=$(stat -c %Y /mnt/base-us/documents 2>/dev/null)
 
     # freeze 模式立刻写回保存的 Kindle 书架画面（stop 模式紧接着会画恢复提示图，跳过写回避免中途闪出旧书架并留残影）
-    if [ "$_mode" != stop ] && [ "$_mode" != stopfail ]; then
+    if [ -z "$NOFW" ]; then
         if [ -f "$FWD/kindle-screen.raw" ] && [ -f "$FWD/geom" ]; then
             set -- $(cat "$FWD/geom")
             [ -n "$1" ] && dd if="$FWD/kindle-screen.raw" of=/dev/fb0 bs="$1" seek="$2" count="$3" 2>/dev/null || true
@@ -235,10 +392,18 @@ framework_start() {
     DISPLAY=:0 xinput enable kindle-input-pt 2>/dev/null || true
     killall -CONT awesome 2>/dev/null || true
 
-    # 先拉回 mtp 再恢复 volumd（确保插 USB 线识别正常）
+    # 先拉回 mtp 并确认登记，再唤醒 volumd（否则 5.16+ 退出后插 USB 可能识别异常）
     if grep -qx mtp "$FWD/stopped" 2>/dev/null; then
         rm -f /var/run/upstart/mtp.restarts /var/local/upstart/mtp.restarts 2>/dev/null || true
         start mtp >/dev/null 2>&1 || true
+        _mi=0
+        while [ "$_mi" -lt 15 ]; do
+            lipc-get-prop com.lab126.mtp isMtpStarted >/dev/null 2>&1
+            [ $? = 3 ] || break
+            usleep 200000 2>/dev/null || sleep 1
+            _mi=$((_mi + 1))
+        done
+        t "fw: mtp back before volumd (waited $((_mi * 200)) ms)"
     fi
     killall -CONT volumd 2>/dev/null || true
     lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
@@ -263,56 +428,39 @@ framework_start() {
             _sp_pid=
         fi
     }
-    if [ "$_mode" = stop ] || [ "$_mode" = stopfail ]; then
+    _fw_svp=
+    FW_HOME_MAX=
+    if [ -n "$NOFW" ]; then
         vdkaf_stop
         zd_splash "正在恢复 Kindle 书架，约需 1–2 分钟…" 34
-        # X/framework 重启期间会多次把屏幕刷白，持续每 10 秒补画进度提示直到 KPPMainApp 就绪，避免看起来像白屏卡死
+        # 框架冷启动期间 Kindle 会多次刷白屏幕：按真实步骤持续补画提示，书库程序起来后由 fw_cold_wait 立即停掉
         (
             _se=3
             sleep 3
-            while [ -d "$FWD" ] && [ ! -f "$FWD/splash.stop" ] && [ "$_se" -lt 240 ]; do
+            while [ -d "$FWD" ] && [ ! -f "$FWD/splash.stop" ] && [ "$_se" -lt 660 ]; do
+                _pgmsg=$(cat "$FWD/progress" 2>/dev/null)
+                [ -n "$_pgmsg" ] || _pgmsg="正在恢复 Kindle 书架，约需 1–2 分钟…"
                 if [ "$_se" -lt 15 ]; then
-                    zd_splash "正在恢复 Kindle 书架，约需 1–2 分钟…" 34
+                    zd_splash "$_pgmsg" 34
                 else
-                    zd_splash "正在恢复 Kindle 书架，请耐心稍候（约 ${_se}s）…" 34
+                    zd_splash "$_pgmsg（约 ${_se}s）…" 34
                 fi
                 sleep 10
                 _se=$((_se + 10))
             done
         ) </dev/null >/dev/null 2>&1 &
         _sp_pid=$!
-        # 框架先起，再起其余依赖服务（整体放后台避免 pre-start 卡住等待循环）
+        # 框架先起，其余依赖服务跟着起（整体放后台，避免 post-start 卡住等待循环）
         (
             grep -qx framework "$FWD/stopped" 2>/dev/null && start framework >/dev/null 2>&1 || true
             for _s in $(cat "$FWD/stopped" 2>/dev/null); do
-                # stackdumpd 等书库起来再开，避免框架冷启动中途崩溃时立刻写几百 MB 的 core
                 case "$_s" in framework|kppmainapp|stackdumpd) continue ;; esac
                 zd_timeout 15 start "$_s" >/dev/null 2>&1 || true
             done
         ) </dev/null >/dev/null 2>&1 &
-        _i=0
-        while [ "$_i" -lt 180 ]; do
-            fw_hold_stackdumpd
-            if lipc-get-prop com.lab126.amazonRegistrationService isRegistered >/dev/null 2>&1 \
-               && ! initctl status framework_setup 2>/dev/null | grep -q 'start/'; then
-                break
-            fi
-            sleep 1; _i=$((_i + 1))
-        done
-        if grep -qx kppmainapp "$FWD/stopped" 2>/dev/null && ! initctl status kppmainapp 2>/dev/null | grep -q 'start/'; then
-            start kppmainapp >/dev/null 2>&1 || true
-        fi
-        # 恢复随 framework 一起停掉的依赖任务
-        _now=" $(fw_running | tr '\n' ' ') "
-        for _s in $(cat "$FWD/running0" 2>/dev/null); do
-            case "$_s" in stackdumpd) continue ;; esac
-            case "$_now" in *" $_s "*) continue ;; esac
-            rm -f "/var/run/upstart/$_s.restarts" "/var/local/upstart/$_s.restarts" 2>/dev/null || true
-            echo "$_s" >> "$FWD/restored"
-            zd_timeout 10 start "$_s" >/dev/null 2>&1 || true
-        done
-        fw_chroot_dedupe
-        sleep 1
+        _fw_svp=$!
+        fw_cold_wait || true
+        FW_HOME_MAX=5
     else
         # freeze 模式：秒级恢复服务并直回书架
         for _s in $(cat "$FWD/stopped" 2>/dev/null); do
@@ -320,8 +468,9 @@ framework_start() {
         done
     fi
 
-    _kmax=30
-    [ "$_mode" = stop ] || [ "$_mode" = stopfail ] && _kmax=90
+    # 叫书库回主页（stop 模式冷启动完成后 FW_HOME_MAX=5 次，不再干等；freeze 等 60s，stop 旧路径最多 90s）
+    _kmax=${FW_HOME_MAX:-30}
+    [ -n "$NOFW" ] && [ -z "${FW_HOME_MAX:-}" ] && _kmax=45
     _ki=0
     if [ -f /etc/upstart/kppmainapp.conf ]; then
         while [ "$_ki" -lt "$_kmax" ]; do
@@ -330,26 +479,13 @@ framework_start() {
             sleep 2; _ki=$((_ki + 1))
         done
         t "fw: KPPMainApp ready after $((_ki * 2))s"
-        # KPPMainApp 就绪后立刻终止补画子进程并等待退出，避免延迟 fbink 覆盖刚画出的书架
+        # 就绪后立刻终止补画子进程并等待退出，避免延迟 fbink 覆盖刚画出的书架
         _fw_stop_splash
-        # 框架重启后重新放开 pillow，避免顶栏外主区域停在空白页
         lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
-        sleep 1
-        # 切回 KPP 书架并核验 activeApp，最多重试 3 次（防止刚 probe 通时首条指令被丢弃）
-        _kt=0
-        while [ "$_kt" -lt 3 ]; do
-            fw_hold_stackdumpd
-            lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
-            sleep 2
-            _act=$(lipc-get-prop -s com.lab126.appmgrd activeApp 2>/dev/null || true)
-            case "$_act" in *KPPMainApp*) t "fw: activeApp=$_act"; break ;; esac
-            _kt=$((_kt + 1))
-            t "fw: KPP_HOME retry $_kt (activeApp=${_act:-empty})"
-            if [ "$_kt" -eq 2 ] && ! initctl status kppmainapp 2>/dev/null | grep -q 'start/'; then
-                start kppmainapp >/dev/null 2>&1 || true
-                sleep 2
-            fi
-        done
+        [ -n "$NOFW" ] && sleep 2
+        lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
+        # KPW4 5.18.1 cold-start guard: KPP 可能比主页绘制先登记 lipc，3 秒后再推一次并整屏刷新，防白屏
+        [ -n "$NOFW" ] && { ( sleep 3; lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" >/dev/null 2>&1 || true; sleep 1; [ -x "$FBINK" ] && "$FBINK" -q -s >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 & }
         DISPLAY=:0 xrefresh 2>/dev/null || true
     else
         while [ "$_ki" -lt "$_kmax" ]; do
@@ -363,11 +499,36 @@ framework_start() {
         DISPLAY=:0 xrefresh 2>/dev/null || true
     fi
 
+    # 主页已经出来了：恢复其余服务 / 去重 chroot 挂载移到后台，不拖慢返回书架
+    if [ -n "$NOFW" ]; then
+        _wi=0
+        while [ -n "$_fw_svp" ] && kill -0 "$_fw_svp" 2>/dev/null && [ "$_wi" -lt 50 ]; do
+            usleep 200000 2>/dev/null || sleep 1
+            _wi=$((_wi + 1))
+        done
+        kill -0 "$_fw_svp" 2>/dev/null && t "fw: framework / services still starting after 10s wait: not waiting any longer"
+        if grep -qx kppmainapp "$FWD/stopped" 2>/dev/null && ! initctl status kppmainapp 2>/dev/null | grep -q 'start/'; then
+            t "fw: library app still not started: starting it"
+            zd_timeout 15 start kppmainapp >/dev/null 2>&1 || true
+        fi
+        fw_restore_running
+        # 框架冷启动后 chroot.conf 的挂载可能稍晚才出现：先同步清一次，120 秒后再兜底清一次（脱离当前进程，避免占住 USB）
+        fw_chroot_dedupe
+        ( cd /; sleep 120; fw_chroot_dedupe ) </dev/null >/dev/null 2>&1 &
+    fi
+
     if grep -qx stackdumpd "$FWD/stopped" 2>/dev/null; then
         zd_timeout 10 start stackdumpd >/dev/null 2>&1 || true
     fi
     [ -f "$FWD/core_pattern" ] && cat "$FWD/core_pattern" > /proc/sys/kernel/core_pattern 2>/dev/null || true
     rm -rf "$FWD"
+
+    # Android 运行期间书库目录有变化：10 秒后后台清理 Kindle 崩溃转储并只重扫新增/修改的文件
+    _dm0=$(cat "$W/docs.mtime" 2>/dev/null || printf '%s' "$_dm0"); dm1_now=$(stat -c %Y /mnt/base-us/documents 2>/dev/null)
+    [ -n "$dm1_now" ] && _dm1=$dm1_now
+    rm -f "$W/docs.mtime"
+    ( cd /; sleep 10; if [ -d /mnt/base-us/documents ]; then fw_tidy_crash; fw_docs_rescan "$W" "$_dm0" "$_dm1"; fi ) </dev/null >/dev/null 2>&1 &
+
     t "fw: kindle ui resumed (mode=$_mode)"
 }
 

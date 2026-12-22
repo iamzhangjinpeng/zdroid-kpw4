@@ -148,10 +148,11 @@ fi
 
 # 启动全部宿主后台守护
 start_helpers() {
-    rm -rf "$W/exiting" "$W/exit.ack"
+    rm -rf "$W/exiting" "$W/exit.ack" "$W/unusable.since"
+    rm -f "$W/input.restarts" "$W/vdkaf.restarts" "$W/input.nodes"
     alive "$W/cmd.pid" && kill "$(cat "$W/cmd.pid")" 2>/dev/null || true
     alive "$W/watchdog.pid" && kill "$(cat "$W/watchdog.pid")" 2>/dev/null || true
-    alive "$W/sleep.pid" && kill "$(cat "$W/sleep.pid")" 2>/dev/null || true
+    sleep_watch_stop
 
     cmd_listen &
     echo $! > "$W/cmd.pid"
@@ -201,14 +202,28 @@ container_unusable() {
     _comm=$(cat "/proc/$_cp/comm" 2>/dev/null)
     [ "$_comm" = init ] || { echo "pid $_cp comm=$_comm"; return 0; }
     [ -f "$W/booted" ] || return 0
-    _ss=; _sf=
+    _ss=; _sf=; _zg=
     for _p in $(container_pids); do
         case "$(cat "/proc/$_p/comm" 2>/dev/null)" in
             system_server) _ss=1 ;;
             surfaceflinger) _sf=1 ;;
+            zygote|zygote64) _zg=1 ;;
         esac
     done
-    [ -n "$_ss" ] && [ -n "$_sf" ] && return 0
+    if [ -n "$_ss" ] && [ -n "$_sf" ]; then
+        rm -f "$W/unusable.since" 2>/dev/null || true
+        return 0
+    fi
+    # Android 自己重启 framework（zygote 还在、进程短暂缺失）时给 45 秒宽限，避免误判坏掉而多冷启一次
+    if [ -n "$_zg" ] && [ ! -f "$W/frozen" ] && [ ! -f "$W/saver_frozen" ] && [ ! -f "$W/restarting" ] && [ ! -d "$W/exiting" ]; then
+        [ -f "$W/unusable.since" ] || date +%s > "$W/unusable.since" 2>/dev/null || true
+        _us=$(cat "$W/unusable.since" 2>/dev/null || echo 0)
+        _un=$(date +%s 2>/dev/null || echo 0)
+        if [ "${_us:-0}" -gt 0 ] 2>/dev/null && [ $((_un - _us)) -lt "${UNUSABLE_GRACE_S:-45}" ]; then
+            return 0
+        fi
+    fi
+    rm -f "$W/unusable.since" 2>/dev/null || true
     [ -n "$_ss" ] || echo "system_server gone"
     [ -n "$_sf" ] || echo "surfaceflinger gone"
 }
@@ -305,24 +320,31 @@ if ! storage_mount || [ ! -x "$R/init" ]; then
     exit 1
 fi
 
-# 加载 KPW4 4.1.15 binder/uinput 内核模块
-if ! kmod_load; then
+# 内核模块加载与接管 Kindle 界面并行（省约 1–2 秒冷启动）；kpw4_mem_on 依赖 zram 模块，必须等 kmod_load 完成
+kmod_load &
+_kmod_pid=$!
+kpw4_cpu_set performance
+
+# 接管 Kindle 原生 UI 并显示开机提示
+if ! framework_stop; then
+    wait "$_kmod_pid" 2>/dev/null || true
+    kpw4_cpu_restore
+    kpw4_mem_restore
+    zd_notice "接管 Kindle 界面失败" "Failed to pause Kindle UI" 6
+    exit 1
+fi
+if ! wait "$_kmod_pid"; then
+    t "start: kmod_load failed after framework pause; restoring Kindle UI"
+    framework_start || true
+    kpw4_cpu_restore
+    kpw4_mem_restore
     zd_notice "当前 KPW4 固件内核 ($(uname -r)) 缺少匹配的 binder 模块" "No matching 4.1.15 binder.ko for this firmware" 10
     exit 1
 fi
 
 # 锁定启动期性能，调优内存/swap/build.prop
-kpw4_cpu_set performance
 kpw4_mem_on
 kpw4_android_props
-
-# 接管 Kindle 原生 UI 并显示开机提示
-framework_stop || {
-    kpw4_cpu_restore
-    kpw4_mem_restore
-    zd_notice "接管 Kindle 界面失败" "Failed to pause Kindle UI" 6
-    exit 1
-}
 zd_splash "正在启动微信读书 (ZDroid KPW4)…" 36
 touch "$W/splash.on"
 
