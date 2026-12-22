@@ -208,10 +208,21 @@ hostnet_eth_kick() {
 wifi_wake_heal_bg() { # resume | user
     [ -f "$W/booted" ] || return 0
     alive "$W/netheal.pid" && return 0
+    # 唤醒恢复与面板 Wi-Fi 开关可能同时触发：用独占创建串行化，避免启动两个 healer
+    if ! ( set -C; : > "$W/netheal.start" ) 2>/dev/null; then
+        _nh_ls=$(stat -c %Y "$W/netheal.start" 2>/dev/null)
+        _nh_ln=$(date +%s 2>/dev/null)
+        case "$_nh_ls" in ''|*[!0-9]*) return 0 ;; esac
+        case "$_nh_ln" in ''|*[!0-9]*) return 0 ;; esac
+        [ "$_nh_ln" -gt "$_nh_ls" ] 2>/dev/null && [ $((_nh_ln - _nh_ls)) -gt 10 ] || return 0
+        rm -f "$W/netheal.start" 2>/dev/null || return 0
+        ( set -C; : > "$W/netheal.start" ) 2>/dev/null || return 0
+    fi
     _nh_why=${1:-resume}
     (
         _nh_me=$(exec sh -c 'echo $PPID')
         echo "$_nh_me" > "$W/netheal.pid"
+        rm -f "$W/netheal.start" 2>/dev/null || true
         trap '[ "$(cat "$W/netheal.pid" 2>/dev/null)" = "'"$_nh_me"'" ] && rm -f "$W/netheal.pid"' EXIT
         if [ "$_nh_why" = resume ] && ! net_host_up; then
             if [ -f "$W/wifi.useroff" ]; then
@@ -267,10 +278,11 @@ wifi_wake_heal_bg() { # resume | user
     ) </dev/null >>"$LOG" 2>&1 3>&- &
     # 等子 shell 写好 netheal.pid 再返回，避免并发调用或紧接着的 stop 看不到实例
     _nh_w=0
-    while [ "$_nh_w" -lt 5 ] && ! alive "$W/netheal.pid"; do
+    while [ "$_nh_w" -lt 10 ] && [ -f "$W/netheal.start" ] && ! alive "$W/netheal.pid"; do
         usleep 20000 2>/dev/null || break
         _nh_w=$((_nh_w + 1))
     done
+    rm -f "$W/netheal.start" 2>/dev/null || true
 }
 
 # --- 5. vdmemd 启动与宿主进程 OOM 保护 ---

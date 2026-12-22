@@ -6,7 +6,7 @@
 android_freeze() {
     mkdir -p "$FZ"
     input_reset freeze
-    ( sync ) </dev/null >/dev/null 2>&1 &
+    ( sync ) </dev/null >/dev/null 2>&1 3>&- &
     _ps=$(container_pids)
     [ -n "$_ps" ] || return 1
     kill -STOP $_ps 2>/dev/null || true
@@ -60,7 +60,7 @@ screensaver_show() {
         else
             # 后台绘制并独立计时 4s（不依赖 busybox timeout、也不占管道）：即使卡在内核态也能立刻放行 sleep_watch，防锁屏后按电源键无响应
             _wc_of="$W/wcover.out"
-            "$ZD/bin/vdminipanel" cover --root "$_wc_root" --fallback-root "$SYS" --fb > "$_wc_of" 2>&1 </dev/null &
+            "$ZD/bin/vdminipanel" cover --root "$_wc_root" --fallback-root "$SYS" --fb > "$_wc_of" 2>&1 </dev/null 3>&- &
             _wc_p=$!
             _wc_k=0
             _wc_rc=
