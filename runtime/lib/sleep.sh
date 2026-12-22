@@ -274,7 +274,7 @@ sleep_apply_body() { # saver | active
             rm -f "$X/ctl/sleep"
             # 充电/耗电后 Android 刚解冻，立即触发 trust 解锁事件
             epd_send FULL || true
-            ( usleep 500000 2>/dev/null || true; adb_sh_t 10 'service call trust 5' >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+            ( usleep 500000 2>/dev/null || true; adb_sh_t 10 'service call trust 5' >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 3>&- &
             type wifi_wake_heal_bg >/dev/null 2>&1 && wifi_wake_heal_bg resume
             t "sleep: woke up and restored display" ;;
     esac
@@ -409,7 +409,7 @@ sleep_poll_saver() {
 
 sleep_watch() {
     rm -f "$W/sleep.cur"
-    _me=$(sh -c 'echo $PPID')
+    _me=$(exec sh -c 'echo $PPID')
     _s=$(sleep_state); [ -n "$_s" ] && sleep_apply "$_s"
     _fifo="$W/sleep.ev.$_me"
     if [ "${SLEEP_POLL:-0}" != 1 ] && command -v lipc-wait-event >/dev/null 2>&1 && { rm -f "$_fifo"; mkfifo "$_fifo" 2>/dev/null; }; then
