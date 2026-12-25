@@ -83,11 +83,36 @@ kpw4_mem_on() {
     _vm_save_set vfs_cache_pressure 60
     _vm_save_set dirty_background_ratio 5
     _vm_save_set dirty_ratio 15
+    _vm_save_set dirty_expire_centisecs 3000
+    _vm_save_set dirty_writeback_centisecs 1500
+    _vm_save_set stat_interval 10
 
     # min_free_kbytes 只往上调
     if [ -w /proc/sys/vm/min_free_kbytes ]; then
-        _cur=$(cat /proc/sys/vm/min_free_kbytes 2>/dev/null || echo 0)
+        _cur=; read -r _cur < /proc/sys/vm/min_free_kbytes 2>/dev/null || _cur=0
         [ "${_cur:-0}" -lt "${VM_MIN_FREE_KB:-4096}" ] 2>/dev/null && _vm_save_set min_free_kbytes "${VM_MIN_FREE_KB:-4096}"
+    fi
+
+    # 按屏设空闲页余量（对齐上游 0.4.123 12-25 翻页卡顿优化）：KPW4 1072x1448 32 位图约 6064 kB，
+    # 4.1.15 若有 extra_free_kbytes 则设为 1.5 张屏图（~9096 kB，上限 MemTotal 5%），让 kswapd 提前回收避免翻页 allocstall
+    if [ -w /proc/sys/vm/extra_free_kbytes ]; then
+        _efk_mt=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)
+        _efk_v=${VM_EXTRA_FREE_KB:-auto}
+        case "$_efk_v" in
+            auto)
+                _efk_frame=$(( ${KPW4_W:-1072} * ${KPW4_H:-1448} * 4 / 1024 ))
+                _efk_v=$(( _efk_frame * 3 / 2 ))
+                [ -n "$_efk_mt" ] && [ "$_efk_mt" -gt 0 ] 2>/dev/null && [ "$_efk_v" -gt $((_efk_mt / 20)) ] && _efk_v=$((_efk_mt / 20)) ;;
+            0|off|*[!0-9]*) _efk_v= ;;
+        esac
+        if [ -n "$_efk_v" ] && [ "$_efk_v" -gt 0 ] 2>/dev/null; then
+            _efk_cur=; read -r _efk_cur < /proc/sys/vm/extra_free_kbytes 2>/dev/null || _efk_cur=0
+            case "$_efk_cur" in ''|*[!0-9]*) _efk_cur=0 ;; esac
+            if [ "$_efk_v" -gt "$_efk_cur" ] 2>/dev/null; then
+                _vm_save_set extra_free_kbytes "$_efk_v"
+                t "mem: extra_free_kbytes $_efk_cur -> $_efk_v kB"
+            fi
+        fi
     fi
 
     # KSM：单核 A9 + 单应用默认明确关闭，避免 ksmd 周期性抢占单核与污染缓存
@@ -154,15 +179,17 @@ kpw4_mem_on() {
         fi
     fi
 
-    # eMMC 预读 128 KB、loop/loopd 设备预读 64 KB + noop 调度器（避免 256KB 放大随机缺页读盘）
+    # eMMC 预读 128 KB、loop/loopd 设备预读 64 KB + noop 调度器 + 关 add_random/iostats（降单核 I/O 开销）
     : > "$W/readahead.orig"
     : > "$W/iosched.orig"
+    _bt_save=0
+    [ -f "$W/blk_tunables.orig" ] || { : > "$W/blk_tunables.orig"; _bt_save=1; }
     for _b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]* /sys/block/loopd[0-9]*; do
         [ -d "$_b" ] || continue
         _ra_target=128
         case "$_b" in */loop*) [ -s "$_b/loop/backing_file" ] || continue; _ra_target=64 ;; esac
         if [ -w "$_b/queue/read_ahead_kb" ]; then
-            _old=$(cat "$_b/queue/read_ahead_kb" 2>/dev/null)
+            _old=; read -r _old < "$_b/queue/read_ahead_kb" 2>/dev/null || true
             if [ -n "$_old" ] && [ "$_old" != "$_ra_target" ] 2>/dev/null; then
                 echo "$_b $_old" >> "$W/readahead.orig"
                 echo "$_ra_target" > "$_b/queue/read_ahead_kb" 2>/dev/null || true
@@ -176,13 +203,22 @@ kpw4_mem_on() {
                     [ "$_scur" != noop ] && echo noop > "$_b/queue/scheduler" 2>/dev/null && echo "$_b $_scur" >> "$W/iosched.orig" ;;
             esac
         fi
+        for _bt in add_random iostats; do
+            if [ -w "$_b/queue/$_bt" ]; then
+                _bto=; read -r _bto < "$_b/queue/$_bt" 2>/dev/null || true
+                if [ -n "$_bto" ] && [ "$_bto" != 0 ]; then
+                    [ "$_bt_save" = 1 ] && echo "$_b/queue/$_bt $_bto" >> "$W/blk_tunables.orig"
+                    echo 0 > "$_b/queue/$_bt" 2>/dev/null || true
+                fi
+            fi
+        done
     done
 }
 
 kpw4_mem_restore() {
     _sf="$SYS/vdswap.img"
     grep -q "^$_sf " /proc/swaps 2>/dev/null && swapoff "$_sf" 2>/dev/null || true
-    for _k in overcommit_memory page-cluster swappiness vfs_cache_pressure dirty_background_ratio dirty_ratio min_free_kbytes; do
+    for _k in overcommit_memory page-cluster swappiness vfs_cache_pressure dirty_background_ratio dirty_ratio dirty_expire_centisecs dirty_writeback_centisecs stat_interval min_free_kbytes extra_free_kbytes; do
         [ -f "$W/vm.$_k.orig" ] || continue
         cat "$W/vm.$_k.orig" > "/proc/sys/vm/$_k" 2>/dev/null || true
         rm -f "$W/vm.$_k.orig"
@@ -198,6 +234,10 @@ kpw4_mem_restore() {
     if [ -f "$W/iosched.orig" ]; then
         while read -r _b _old; do [ -w "$_b/queue/scheduler" ] && echo "$_old" > "$_b/queue/scheduler" 2>/dev/null || true; done < "$W/iosched.orig"
         rm -f "$W/iosched.orig"
+    fi
+    if [ -f "$W/blk_tunables.orig" ]; then
+        while read -r _bf _bv; do [ -w "$_bf" ] && echo "$_bv" > "$_bf" 2>/dev/null || true; done < "$W/blk_tunables.orig"
+        rm -f "$W/blk_tunables.orig"
     fi
 }
 
@@ -425,7 +465,8 @@ kpw4_android_props() {
     _bp_set "$_f" dalvik.vm.usejitprofiles true
     _bp_set "$_f" dalvik.vm.jitmaxsize "${JIT_MAX_SIZE:-8m}"
     _bp_set "$_f" dalvik.vm.jit.codecachesize "${JIT_MAX_SIZE:-8m}"
-    _bp_set "$_f" dalvik.vm.jitthreshold 1500
+    _bp_set "$_f" dalvik.vm.jitthreshold "${JIT_THRESHOLD:-3000}"
+    _bp_set "$_f" dalvik.vm.extra-opts -XX:DisableHSpaceCompactForOOM
     _bp_set "$_f" pm.dexopt.first-boot verify-at-runtime
     _bp_set "$_f" pm.dexopt.boot verify-at-runtime
     _bp_set "$_f" pm.dexopt.install verify-at-runtime
