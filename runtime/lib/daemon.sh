@@ -523,6 +523,7 @@ wd_touch_quiet() {
 bgnice_tick() {
     _bn_n=${BG_NICE:-10}
     case "$_bn_n" in 0|''|*[!0-9]*) return 0 ;; esac
+    [ "$_bn_n" -gt 19 ] && _bn_n=19
     _bn_a=${BG_NICE_ADJ:-500}
     mkdir -p "$W/bgnice" 2>/dev/null || return 0
     # 已降权进程：退出删记录，adj 回到前台/可见则恢复原 nice
@@ -536,13 +537,27 @@ bgnice_tick() {
             while read -r _bn_t _bn_o; do
                 [ "$_bn_o" = - ] && continue
                 [ -d "/proc/$_bn_p/task/$_bn_t" ] || continue
-                renice -n "$_bn_o" -p "$_bn_t" >/dev/null 2>&1 || renice "$_bn_o" "$_bn_t" >/dev/null 2>&1 || true
+                renice "$_bn_o" -p "$_bn_t" >/dev/null 2>&1 || true
             done < "$_bn_f" 2>/dev/null
             rm -f "$_bn_f"
         fi
     done
     # 扫描 zygote 子进程（排除微信读书与 ZDroidHome），对后台/缓存进程降权
-    _bn_z=$(pidof zygote 2>/dev/null)
+    _bn_z=
+    for _bn_zp in $(pidof zygote 2>/dev/null) $(pidof zygote64 2>/dev/null) $(pidof app_process32 2>/dev/null) $(pidof app_process 2>/dev/null); do
+        _bn_zc=$(tr '\000' ' ' 2>/dev/null < "/proc/$_bn_zp/cmdline") || continue
+        case " $_bn_zc " in *" zygote "*|*" zygote64 "*|*" --zygote "*)
+            case " $_bn_z " in *" $_bn_zp "*) ;; *) _bn_z="$_bn_z $_bn_zp" ;; esac ;;
+        esac
+    done
+    if [ -z "$_bn_z" ]; then
+        for _bn_zd in /proc/[0-9]*; do
+            _bn_zc=$(tr '\000' ' ' 2>/dev/null < "$_bn_zd/cmdline") || continue
+            case " $_bn_zc " in *" zygote "*|*" zygote64 "*|*" --zygote "*)
+                _bn_z="$_bn_z ${_bn_zd#/proc/}" ;;
+            esac
+        done
+    fi
     [ -n "$_bn_z" ] || return 0
     _bn_wr=${WEREAD_PKG:-com.tencent.weread.eink}
     for _bn_d in /proc/[0-9]*; do
@@ -568,7 +583,7 @@ bgnice_tick() {
             case "$_bn_o" in ''|*[!0-9-]*) continue ;; esac
             if [ "$_bn_o" -ge "$_bn_n" ] 2>/dev/null; then
                 echo "$_bn_t -" >> "$W/bgnice/$_bn_p.tmp"
-            elif renice -n "$_bn_n" -p "$_bn_t" >/dev/null 2>&1 || renice "$_bn_n" "$_bn_t" >/dev/null 2>&1; then
+            elif renice "$_bn_n" -p "$_bn_t" >/dev/null 2>&1; then
                 echo "$_bn_t $_bn_o" >> "$W/bgnice/$_bn_p.tmp"
             fi
         done
