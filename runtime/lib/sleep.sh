@@ -96,7 +96,7 @@ screensaver_show() {
     done
     [ -n "$_img" ] || return 0
     if [ -x "$FBINK" ]; then
-        "$FBINK" -q -c -g "file=$_img,w=-1,h=-1,halign=center,valign=center" >/dev/null 2>&1 \
+        "$FBINK" -q -c -f -g "file=$_img,w=-1,h=-1,halign=center,valign=center" >/dev/null 2>&1 \
             || "$FBINK" -q -c -f -i "$_img" -g w=-2,h=-2,halign=CENTER,valign=CENTER >/dev/null 2>&1 || true
     else
         /usr/sbin/eips -g "$_img" >/dev/null 2>&1 || true
