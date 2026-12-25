@@ -7,32 +7,33 @@
 
 专为 **KPW4（单核 Cortex-A9 / 512 MB 内存 / 1072×1448 300 ppi）** 从零编写的极简启动器：去掉多机型冗余包袱，**无需 SSH、无需懂命令行**，直接从本仓库下载文件拷入 Kindle，在书架点击图标即可完成离线安装、启动微信读书、合盖休眠与安全返回 Kindle 书架。
 
-### 已安装 v1.1.5：更新到 v1.2.0
+### 已安装 v1.2.0：更新到 v1.2.1
 
 不用重装，微信读书的登录和已下的书都还在。第一次安装不要看这段，从下面「一、快速上手」做。
 
-相对 v1.1.5，这一版多了这些：
+相对 v1.2.0，这一版重点提升了开箱稳定性、显示与唤醒体验：
 
-- **每十页不再卡成两页。** 这一页先用普通画面画出来，停稳大约 0.6 秒再全刷一次。连着翻的时候，这次全刷会往后推。清晰模式和高清模式都是这样。
-- 开机和退出时，字的上方有一张读书的小图。图和字在屏幕中间，只刷一次。
-- 桌面书架的标题是「应用」。
-- 看门狗不再把还在看书的微信读书当成已经退出。
+- **全版本 `vdloop` Mode 2 开箱即用**：离线底座包已内置 `5.15.1` / `5.16.10.0.1` / `5.17.1.0.3` / `5.18.1` 全部 4 档 KPW4 固件的 `vdloop.ko`，免手动拷贝即可直通模式 2；
+- **显示防撕裂与渲染减负**：`prebuilt/kpw4/veradroid-epd` 补齐 `fb.lock` 防撕裂、防二次闪屏与 `#265` 工具栏防误闪；底座包 `hwcomposer.kindle.so` 升至 `0.4.122`（Y8 同缓冲/未变行跳过 + 空帧防黑屏）；
+- **Wi-Fi 唤醒重连与 `hostnet` 假连接自愈**：唤醒自动拉起 Wi-Fi 并修复 `wlan0` 重建导致的 Android 无网络；
+- **启动/退出体验打磨**：点启动秒出闪刷首屏 + 并行 `kmod_load` 提速；退出回 Kindle 书架加入 `fw_cold_wait` 5 步自愈、增量书库重扫、崩溃转储清理并去掉多余 2 秒白屏等待；
+- **息屏与看门狗加固**：`vdminipanel` 升至 `0.4.88`（`CB_` 书籍封面防串书）+ 封面 4 秒超时熔断；`sleep_reconcile` 漏事件自愈、深度休眠防误唤醒及 `input`/`vdkaf` 看门狗自愈。
 
 更新步骤（用鼠标即可）：
 
 1. 在 Kindle 上先彻底退出：书架上的 **Stop**，或正在看书时左下角长按约 2 秒。退回到 Kindle 自己的书架后，再插电脑。
-2. 从 [v1.2.0 发布页](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.2.0) 下载 **Source code (zip)** 和 **`zdroid-kpw4-assets-offline.tar.gz`**，两个都解压。
-   - zip 解开是一个文件夹，里面有 `runtime`、`config`、`entries`、`tools`，以及 `prebuilt/kpw4/veradroid-epd`。
-   - tar.gz 解开是一个 `assets` 文件夹，里面有 `bin`、`kmod`、`rootfs`。这个底座包和 v1.1.5 相同。里面的 `veradroid-epd` 是旧的，不要用它盖掉第 5 步的新文件。
+2. 从 [v1.2.1 发布页](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.2.1) 下载 **Source code (zip)** 和 **`zdroid-kpw4-assets-offline.tar.gz`**，两个都解压。
+   - zip 解开是一个文件夹（`zdroid-kpw4-1.2.1`），里面有 `runtime`、`config`、`entries`、`tools`，以及 `prebuilt/kpw4/veradroid-epd`。
+   - tar.gz 解开是一个 `assets` 文件夹，里面有更新后的 `bin/hwcomposer.kindle.so`、`bin/vdminipanel` 以及全部 4 档固件的 `kmod/extra/4.1.15-lab126/pw4-*/vdloop.ko`（里面的 `bin/veradroid-epd` 仍是上游原件，不要用它盖掉第 5 步的新文件）。
 3. 打开 Kindle 盘符里的 **`zdroid-kpw4`** 文件夹。不要动旁边的 **`zdroid-kpw4-sys.img`**，那是已经装好的系统盘，盖掉就要重装。
 4. 用 zip 里的 `runtime`、`entries`、`tools` 三个文件夹，替换 Kindle 里 `zdroid-kpw4` 下的同名文件夹。`config` 里只覆盖 **`zdroid.conf`** 这一个文件。
-5. 把 zip 里的 **`prebuilt/kpw4/veradroid-epd`** 覆盖到 Kindle 的 **`zdroid-kpw4/bin/veradroid-epd`**。漏了这一步，翻页还是旧的，第十页仍会卡住。
-6. 若还是 v1.1.3：把 `assets/kmod/extra` 放进 Kindle 的 `zdroid-kpw4/kmod/extra`（没有这个文件夹就新建），再把 `assets/bin/vdminipanel` 覆盖到 `zdroid-kpw4/bin/vdminipanel`。已经是 v1.1.5 的可以跳过。
+5. 把 zip 里的 **`prebuilt/kpw4/veradroid-epd`** 覆盖到 Kindle 的 **`zdroid-kpw4/bin/veradroid-epd`**。
+6. 把底座包 `assets/bin/` 里的 **`hwcomposer.kindle.so`** 和 **`vdminipanel`** 覆盖到 Kindle 的 **`zdroid-kpw4/bin/`**，并把 `assets/kmod/extra` 合并覆盖到 Kindle 的 **`zdroid-kpw4/kmod/extra`**（启用全版本 `vdloop` Mode 2）。
 7. 若 Kindle 的 `documents` 里已经有 `ZDroid-WeRead.sh`、`ZDroid-Diag.sh`，用 zip 里 `entries` 下的同名文件盖上去。
 8. 安全弹出，拔线，点书架上的 **ZDroid WeRead**。
-9. 5.15.1 / 5.18.1：打开 `zdroid-kpw4/logs/start.log`，有 `vdloop: mounted` 和 `mode 2` 就说明生效了。另外两个固件没有这行是正常的。想改回以前的挂载方式，在 `zdroid-kpw4/state/loop-kmod` 里写入 `0`。
+9. 打开 `zdroid-kpw4/logs/start.log`，看到 `vdloop: mounted` 和 `mode 2` 即表示已启用模式 2。想改回以前的挂载方式，在 `zdroid-kpw4/state/loop-kmod` 里写入 `0`。
 
-如果你本来就在这台电脑上用 git 更新，并且 `assets/kmod/extra/` 里已经有 `vdloop.ko`，可以改用：
+如果你本来就在这台电脑上用 git 更新，并且已把新版底座包解压到 `assets/`，可以一行完成：
 
 ```sh
 git checkout main
@@ -40,7 +41,7 @@ git pull
 sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ```
 
-只克隆仓库、没有解压过底座包的话，这条命令不会带上 `vdloop.ko`，请改用上面的鼠标步骤。
+只克隆仓库、没有解压新版底座包的话，这条命令不会带上新版 `hwcomposer.kindle.so`、`vdminipanel` 和 `vdloop.ko`，请先解压新版底座包到 `assets/` 或改用上面的鼠标步骤。
 
 ![Kindle Paperwhite 4 书架脚本封面效果](docs/images/bookshelf-icons.png)
 
@@ -55,9 +56,9 @@ sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ### 准备工作：准备 3 样东西 + 2 GB 空间
 确保 Kindle 剩余空间 **>= 2.0 GB**，并在电脑上准备好以下 3 样文件：
 
-1. **打开本仓库的 [Releases (`v1.2.0`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.2.0) 页面，在同一个页面里下载两个文件**：
-   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.2.0` 文件夹）；
-   - **`zdroid-kpw4-assets-offline.tar.gz`**（约 127 MB）：KPW4 纯开源离线底座包。和 v1.1.5 是同一份。翻页修复在源码包的 `prebuilt/kpw4/veradroid-epd`，不在这个压缩包里。
+1. **打开本仓库的 [Releases (`v1.2.1`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.2.1) 页面，在同一个页面里下载两个文件**：
+   - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.2.1` 文件夹）；
+   - **`zdroid-kpw4-assets-offline.tar.gz`**（约 127 MB）：KPW4 纯开源离线底座包（已内置最新 `hwcomposer.kindle.so 0.4.122`、`vdminipanel 0.4.88` 与全套 4 档固件 `vdloop.ko`，开箱即用 `vdloop` Mode 2）。自编译的 `veradroid-epd`（600ms 延迟全刷 + `fb.lock` 防撕裂）在源码包的 `prebuilt/kpw4/veradroid-epd` 里。
 2. **微信读书墨水屏版 `2.1.2` APK**：请自行从官方渠道下载（闭源商业软件，本仓库不提供下载）。
 
 ---
@@ -65,12 +66,12 @@ sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 ### 第 1 步：合并底座包并拷贝到 Kindle（支持纯鼠标拖拽，无需命令行）
 
 #### 方法 A：纯鼠标操作（不懂命令行直接照做）
-1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.2.0` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
-2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.2.0` 文件夹里，确认 `zdroid-kpw4-1.2.0/assets/rootfs/kpw4-rootfs.tar.gz` 存在。不要用底座包里的 `veradroid-epd` 覆盖 `prebuilt/kpw4/veradroid-epd`。
+1. 先解压从 Release 下载的 **`Source code (zip)`**（得到 `zdroid-kpw4-1.2.1` 文件夹），再解压 **`zdroid-kpw4-assets-offline.tar.gz`**（得到里面的 `assets` 文件夹，含 `bin`、`kmod`、`rootfs` 三个子目录）。
+2. 把这个 `assets` 文件夹复制合并到 `zdroid-kpw4-1.2.1` 文件夹里，确认 `zdroid-kpw4-1.2.1/assets/rootfs/kpw4-rootfs.tar.gz` 存在。不要用底座包里的 `veradroid-epd` 覆盖 `prebuilt/kpw4/veradroid-epd`。
 3. 把 Kindle 用数据线连上电脑，打开 Kindle 盘符，按下面 4 步复制文件：
    - 在 Kindle 根目录新建两个文件夹：`zdroid-kpw4-src` 和 `zdroid-apks`；
-   - 把 `zdroid-kpw4-1.2.0` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`prebuilt`、`LICENSE` 这 8 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
-   - 把 `zdroid-kpw4-1.2.0/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
+   - 把 `zdroid-kpw4-1.2.1` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`prebuilt`、`LICENSE` 这 8 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
+   - 把 `zdroid-kpw4-1.2.1/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
    - 把你准备好的 **微信读书 `2.1.2` APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
 4. **拷贝完成后，拔线前请对照下面核对 Kindle U 盘目录结构**（最常见报错 `Missing .../assets/bin` 都是因为忘了解压 `.tar.gz` 或多套/少套了一层 `assets` 文件夹）：
    ```text

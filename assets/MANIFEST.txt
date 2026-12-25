@@ -6,6 +6,7 @@
 #   - assets/bin/hwcomposer.kindle.so : upstream veradroid-mini-boot.tgz build 0.4.122 (2026-12-25; Y8 same-buffer/row skip + white empty-frame guard + NEON fused dirty-diff + fb.lock)
 #   - assets/bin/vdminipanel : upstream veradroid-mini-boot.tgz build 0.4.88 (2026-12-18; WeRead cover #117 + #247 CB_ cross-row wrong-book fix)
 #   - assets/kmod/* : veradroid-mini-legacy-0.1.0.tar.gz (KPW4 4.1.15-lab126 sets only: pw4-5151/5161001/5171003/5181 + extra zram.ko)
+#   - assets/kmod/extra/4.1.15-lab126/pw4-*/vdloop.ko : upstream veradroid-mini-boot.tgz build 0.4.122 (2026-12-25; vdloop mode 2 Direct I/O for pw4-5151/5161001/5171003/5181)
 #   - assets/rootfs/kpw4-rootfs.tar.gz : VeraDroid-Offline-Legacy.zip -> veradroid-legacy-0.9.5.tar.gz (Cortex-A9 512MB ext4, ro.vd.oec=2)
 
 84216ec3b389256a16a3994c264a3ee0ad0d8e30471f20f13f1e643bc7e13621  bin/fbink
@@ -37,4 +38,8 @@ d743e0c9f7cf2e76594f4623b79cf8950b476dc87e48fb9f6304dc0fe06fd7c1  kmod/4.1.15-la
 a5893bff98e57f0e0682671518f8422bd19e80d34b06e69813f8b79b07ddc9bc  kmod/4.1.15-lab126/pw4-5181/uname-v
 02abf1d0a19aacb73dc4e43f3035b0560d26fc9711d43b6b6864254545a49ce0  kmod/extra/4.1.15-lab126/pw4-5151/versions.txt
 dca21c0d6f00c980073bef3d6eb5e5921b84ef690ab6144cfec3744496eebb57  kmod/extra/4.1.15-lab126/pw4-5151/zram.ko
+9107f6ea5e2674fa2890ed965c350ed8bcb9632cb3199b28da2b5387b8d1bcf3  kmod/extra/4.1.15-lab126/pw4-5151/vdloop.ko
+9107f6ea5e2674fa2890ed965c350ed8bcb9632cb3199b28da2b5387b8d1bcf3  kmod/extra/4.1.15-lab126/pw4-5161001/vdloop.ko
+9107f6ea5e2674fa2890ed965c350ed8bcb9632cb3199b28da2b5387b8d1bcf3  kmod/extra/4.1.15-lab126/pw4-5171003/vdloop.ko
+e637b5a1de2546c300e35aff29e5b840f5d90856c497ec91cbf2d943e8dc532b  kmod/extra/4.1.15-lab126/pw4-5181/vdloop.ko
 4e2f3fa2cfaf6d8564b8dddf5511d2ed7a16f31749187fddf8d3e11f6cc6ba1b  rootfs/kpw4-rootfs.tar.gz
