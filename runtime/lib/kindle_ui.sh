@@ -490,7 +490,6 @@ framework_start() {
             # 就绪后立刻终止补画子进程并等待退出，避免延迟 fbink 覆盖刚画出的书架
             _fw_stop_splash
             zd_timeout 5 lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null || true
-            [ -n "$NOFW" ] && sleep 2
             zd_timeout 5 lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME" 2>/dev/null || true
             if [ -n "$NOFW" ]; then
                 # KPW4 5.18.1 cold-start guard: KPP 可能比主页绘制先登记 lipc，3 秒后再推一次并整屏刷新，防白屏
