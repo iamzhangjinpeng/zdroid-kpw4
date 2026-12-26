@@ -220,11 +220,13 @@ weread_sleep_trim() {
     _wt_mb=$(_weread_priv_mb "$_wt_pid") || return 0
     [ "${_wt_mb:-0}" -ge "$_wt_lim" ] 2>/dev/null || return 0
 
-    _wt_now=$(date +%s 2>/dev/null || echo 0)
+    read -r _wt_now _ < /proc/uptime 2>/dev/null || _wt_now=0
+    _wt_now=${_wt_now%%.*}
     _wt_last=0
     { read -r _wt_last < "$W/weread.trim_ts"; } 2>/dev/null || _wt_last=0
     case "$_wt_now:$_wt_last" in *[!0-9:]*) _wt_last=0 ;; esac
-    if [ "$_wt_now" -gt 0 ] && [ "$_wt_last" -gt 0 ] && [ $((_wt_now - _wt_last)) -lt 1800 ] 2>/dev/null; then
+    if [ "${_wt_now:-0}" -gt 0 ] && [ "${_wt_last:-0}" -gt 0 ] \
+       && [ "$_wt_now" -ge "$_wt_last" ] && [ $((_wt_now - _wt_last)) -lt 1800 ] 2>/dev/null; then
         return 0
     fi
 
@@ -290,6 +292,7 @@ sleep_apply_body() { # saver | active
                     sleep 1
                     _sec=$(date +%S); _sec=${_sec#0}
                 done
+                touch "$W/sleep.lock" 2>/dev/null || true
                 weread_sleep_trim
                 if [ "$(sleep_state)" = active ]; then
                     echo active > "$W/sleep.cur"
