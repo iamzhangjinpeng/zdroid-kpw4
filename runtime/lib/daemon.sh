@@ -497,6 +497,101 @@ input_watchdog_restart() {
     return 0
 }
 
+# 看门狗翻页让路（对齐上游 0.4.123 touch_quiet）：醒来若距最近触摸不足 TOUCH_QUIET_S 秒则避让，最多等 6 秒
+wd_touch_quiet() {
+    case "${TOUCH_QUIET_S:-2}" in 0|''|*[!0-9]*) return 0 ;; esac
+    _tq_i=0
+    while [ "$_tq_i" -lt 3 ]; do
+        _tq_now=$(date +%s 2>/dev/null || echo 0)
+        case "$_tq_now" in ''|0|*[!0-9]*) return 0 ;; esac
+        _tq_lt=0
+        for _tq_f in "$W/lastinput" "$X/lasttouch"; do
+            [ -e "$_tq_f" ] || continue
+            _tq_t=$(stat -c %Y "$_tq_f" 2>/dev/null || echo 0)
+            case "$_tq_t" in ''|*[!0-9]*) continue ;; esac
+            [ "$_tq_t" -gt "$_tq_lt" ] && _tq_lt=$_tq_t
+        done
+        _tq_d=$(( _tq_lt + ${TOUCH_QUIET_S:-2} - _tq_now ))
+        { [ "$_tq_d" -gt 0 ] && [ "$_tq_d" -le "${TOUCH_QUIET_S:-2}" ]; } || return 0
+        sleep "$_tq_d"
+        _tq_i=$((_tq_i + 1))
+    done
+    return 0
+}
+
+# 后台应用降权（对齐上游 bgnice.sh）：4.1.15 无 CONFIG_CGROUP_SCHED，把 oom_score_adj >= 500 的非前台应用降为 nice 10
+bgnice_tick() {
+    _bn_n=${BG_NICE:-10}
+    case "$_bn_n" in 0|''|*[!0-9]*) return 0 ;; esac
+    [ "$_bn_n" -gt 19 ] && _bn_n=19
+    _bn_a=${BG_NICE_ADJ:-500}
+    mkdir -p "$W/bgnice" 2>/dev/null || return 0
+    # 已降权进程：退出删记录，adj 回到前台/可见则恢复原 nice
+    for _bn_f in "$W/bgnice"/*; do
+        [ -f "$_bn_f" ] || continue
+        _bn_p=${_bn_f##*/}
+        case "$_bn_p" in ''|*[!0-9]*) rm -f "$_bn_f"; continue ;; esac
+        if [ ! -d "/proc/$_bn_p" ]; then rm -f "$_bn_f"; continue; fi
+        _bn_adj=; { read -r _bn_adj < "/proc/$_bn_p/oom_score_adj"; } 2>/dev/null || _bn_adj=
+        if [ -z "$_bn_adj" ] || [ "$_bn_adj" -lt "$_bn_a" ] 2>/dev/null; then
+            while read -r _bn_t _bn_o; do
+                [ "$_bn_o" = - ] && continue
+                [ -d "/proc/$_bn_p/task/$_bn_t" ] || continue
+                renice "$_bn_o" -p "$_bn_t" >/dev/null 2>&1 || true
+            done < "$_bn_f" 2>/dev/null
+            rm -f "$_bn_f"
+        fi
+    done
+    # 扫描 zygote 子进程（排除微信读书与 ZDroidHome），对后台/缓存进程降权
+    _bn_z=
+    for _bn_zp in $(pidof zygote 2>/dev/null) $(pidof zygote64 2>/dev/null) $(pidof app_process32 2>/dev/null) $(pidof app_process 2>/dev/null); do
+        _bn_zc=$({ tr '\000' ' ' < "/proc/$_bn_zp/cmdline"; } 2>/dev/null) || continue
+        case " $_bn_zc " in *" zygote "*|*" zygote64 "*|*" --zygote "*)
+            case " $_bn_z " in *" $_bn_zp "*) ;; *) _bn_z="$_bn_z $_bn_zp" ;; esac ;;
+        esac
+    done
+    if [ -z "$_bn_z" ]; then
+        for _bn_zd in /proc/[0-9]*; do
+            _bn_zc=$({ tr '\000' ' ' < "$_bn_zd/cmdline"; } 2>/dev/null) || continue
+            case " $_bn_zc " in *" zygote "*|*" zygote64 "*|*" --zygote "*)
+                _bn_z="$_bn_z ${_bn_zd#/proc/}" ;;
+            esac
+        done
+    fi
+    [ -n "$_bn_z" ] || return 0
+    _bn_wr=${WEREAD_PKG:-com.tencent.weread.eink}
+    for _bn_d in /proc/[0-9]*; do
+        _bn_p=${_bn_d#/proc/}
+        [ -f "$W/bgnice/$_bn_p" ] && continue
+        _bn_st=; { read -r _bn_st < "$_bn_d/stat"; } 2>/dev/null || continue
+        set -- ${_bn_st##*) }
+        _bn_ppid=$2
+        case " $_bn_z " in *" $_bn_ppid "*) ;; *) continue ;; esac
+        _bn_cmd=; { read -r _bn_cmd < "$_bn_d/cmdline"; } 2>/dev/null || true
+        case "$_bn_cmd" in "$_bn_wr"*|com.zdroid.home*) continue ;; esac
+        _bn_adj=; { read -r _bn_adj < "$_bn_d/oom_score_adj"; } 2>/dev/null || continue
+        [ -n "$_bn_adj" ] && [ "$_bn_adj" -ge "$_bn_a" ] 2>/dev/null || continue
+        : > "$W/bgnice/$_bn_p.tmp" 2>/dev/null || continue
+        for _bn_td in "$_bn_d"/task/[0-9]*; do
+            [ -r "$_bn_td/stat" ] || continue
+            _bn_t=${_bn_td##*/}
+            _bn_ts=; { read -r _bn_ts < "$_bn_td/stat"; } 2>/dev/null || continue
+            set -- ${_bn_ts##*) }
+            [ "$#" -ge 17 ] || continue
+            shift 16
+            _bn_o=$1
+            case "$_bn_o" in ''|*[!0-9-]*) continue ;; esac
+            if [ "$_bn_o" -ge "$_bn_n" ] 2>/dev/null; then
+                echo "$_bn_t -" >> "$W/bgnice/$_bn_p.tmp"
+            elif renice "$_bn_n" -p "$_bn_t" >/dev/null 2>&1; then
+                echo "$_bn_t $_bn_o" >> "$W/bgnice/$_bn_p.tmp"
+            fi
+        done
+        mv -f "$W/bgnice/$_bn_p.tmp" "$W/bgnice/$_bn_p" 2>/dev/null || rm -f "$W/bgnice/$_bn_p.tmp"
+    done
+    return 0
+}
+
 watchdog_loop() {
     _lmk_t=0
     _tick=0
@@ -510,7 +605,7 @@ watchdog_loop() {
         # 旧 bug 把进程号放在 _p 里。host_oom_protect 每 3 轮用它扫守护进程，Mode 2 没有 dedup.pid，扫完变成空。
         # 第 1 轮末尾 lmk 调优又从文件读回，所以没有马上停；第 4 轮（约 4 分钟）再次扫空，第 5 轮（约 5 分钟）误判 init 已退出。
         # 其它函数不要给 _wd_pid 赋值。
-        _wd_pid=$(cat "$W/pid" 2>/dev/null)
+        _wd_pid=; read -r _wd_pid < "$W/pid" 2>/dev/null || _wd_pid=
         [ -n "$_wd_pid" ] && kill -0 "$_wd_pid" 2>/dev/null || {
             t "watchdog: container init exited, running stop"
             do_stop
@@ -518,6 +613,7 @@ watchdog_loop() {
         }
         _tick=$((_tick + 1))
         { [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ]; } && continue
+        wd_touch_quiet
 
         # 日志截断（防止 /dev/shm tmpfs 膨胀）
         for _lf in "$W/epd.log" "$W/input.log"; do
@@ -566,10 +662,11 @@ watchdog_loop() {
 
         [ -f "$W/booted" ] || continue
 
-        # 微信读书进程保护（不调用 dumpsys，零锁 WMS）
+        # 微信读书进程保护（不调用 dumpsys，零锁 WMS）与后台进程降权
         if pidof "${WEREAD_PKG:-com.tencent.weread.eink}" >/dev/null 2>&1; then
             weread_protect
         fi
+        bgnice_tick
 
         # 每 5 分钟静默补发一次 lmkd 阈值（防 system_server 写回原厂表）
         read -r _now _ < /proc/uptime 2>/dev/null; _now=${_now%%.*}

@@ -316,6 +316,35 @@ alarmfix_prepare() {
     chmod 644 "$W/alarmfix/lib.so"
 }
 
+# --- 4b. EventHub EPOLLWAKEUP 热修（对齐上游 Mini 0.4.123 epwfix，防冻结后输入设备唤醒源阻断深度休眠）---
+EPWFIX_LIB=system/lib/libinputflinger.so
+EPWFIX_OFFS="125594 125738"
+EPWFIX_OLD=01214246c2f2000143f9cf0a96f86101002808bf
+EPWFIX_NEW=01214246aff3008043f9cf0a96f86101002808bf
+
+epwfix_prepare() {
+    rm -rf "$W/epwfix"
+    [ "${EPW_FIX:-1}" = 0 ] && return 0
+    _ew_src="$R/$EPWFIX_LIB"; [ -f "$_ew_src" ] || return 0
+    _ew_off=
+    for _ew_o in $EPWFIX_OFFS; do
+        [ "$(_af_hex "$_ew_src" "$_ew_o" 20)" = "$EPWFIX_OLD" ] && { _ew_off=$_ew_o; break; }
+    done
+    [ -n "$_ew_off" ] || { t "epwfix: pattern not matched (already patched or different image)"; return 0; }
+    mkdir -p "$W/epwfix" && cp "$_ew_src" "$W/epwfix/lib.so" || { rm -rf "$W/epwfix"; return 0; }
+    _af_put "$W/epwfix/lib.so" "$_ew_off" "$EPWFIX_NEW"
+    if [ "$(_af_hex "$W/epwfix/lib.so" "$_ew_off" 20)" = "$EPWFIX_NEW" ] \
+       && [ "$(wc -c < "$W/epwfix/lib.so" 2>/dev/null)" = "$(wc -c < "$_ew_src" 2>/dev/null)" ]; then
+        chmod 644 "$W/epwfix/lib.so"
+        echo "$_ew_off" > "$W/epwfix/off"
+        t "epwfix: patched libinputflinger.so copy (cleared EPOLLWAKEUP, off=$_ew_off)"
+    else
+        rm -rf "$W/epwfix"
+        t "epwfix: patch verify failed, left EventHub unmodified"
+    fi
+    return 0
+}
+
 # --- 5. 启动容器（unshare -m + pivot_init）---
 container_start() {
     echo 0 > /proc/self/oom_score_adj 2>/dev/null || true
@@ -328,6 +357,7 @@ container_start() {
 
     echo "androidboot.hardware=kindle androidboot.zygote=zygote32 androidboot.vdhostnet=1" > "$W/cmdline"
     alarmfix_prepare
+    epwfix_prepare
     weread_hosts_prepare
     netd_hostnet_fix
     hostnet_write
@@ -425,6 +455,22 @@ container_run_in_ns() {
         cp "$W/alarmfix/lib.so" "$R/dev/vdlib/libandroid_servers.so" && chmod 644 "$R/dev/vdlib/libandroid_servers.so" \
             && mount --bind "$R/dev/vdlib/libandroid_servers.so" "$R/$ALARMFIX_LIB" \
             && mount -o remount,ro,bind "$R/$ALARMFIX_LIB" 2>/dev/null || true
+    fi
+
+    # EventHub EPOLLWAKEUP 热修绑定
+    if [ -s "$W/epwfix/lib.so" ] && [ -s "$W/epwfix/off" ]; then
+        _ew_off=; read -r _ew_off < "$W/epwfix/off" 2>/dev/null || true
+        mkdir -p "$R/dev/vdlib"
+        if cp "$W/epwfix/lib.so" "$R/dev/vdlib/libinputflinger.so" && chmod 644 "$R/dev/vdlib/libinputflinger.so" \
+           && mount --bind "$R/dev/vdlib/libinputflinger.so" "$R/$EPWFIX_LIB"; then
+            mount -o remount,ro,bind "$R/$EPWFIX_LIB" 2>/dev/null || true
+            if [ -n "$_ew_off" ] && [ "$(_af_hex "$R/$EPWFIX_LIB" "$_ew_off" 20)" != "$EPWFIX_NEW" ]; then
+                umount "$R/$EPWFIX_LIB" 2>/dev/null || true
+                rm -f "$R/dev/vdlib/libinputflinger.so"
+            fi
+        else
+            rm -f "$R/dev/vdlib/libinputflinger.so"
+        fi
     fi
 
     # vdnocap 剥离 healthd 唤醒锁权限（保住 KPW4 真深度休眠续航）
