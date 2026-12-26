@@ -532,7 +532,7 @@ bgnice_tick() {
         _bn_p=${_bn_f##*/}
         case "$_bn_p" in ''|*[!0-9]*) rm -f "$_bn_f"; continue ;; esac
         if [ ! -d "/proc/$_bn_p" ]; then rm -f "$_bn_f"; continue; fi
-        _bn_adj=; read -r _bn_adj < "/proc/$_bn_p/oom_score_adj" 2>/dev/null || _bn_adj=
+        _bn_adj=; { read -r _bn_adj < "/proc/$_bn_p/oom_score_adj"; } 2>/dev/null || _bn_adj=
         if [ -z "$_bn_adj" ] || [ "$_bn_adj" -lt "$_bn_a" ] 2>/dev/null; then
             while read -r _bn_t _bn_o; do
                 [ "$_bn_o" = - ] && continue
@@ -545,14 +545,14 @@ bgnice_tick() {
     # 扫描 zygote 子进程（排除微信读书与 ZDroidHome），对后台/缓存进程降权
     _bn_z=
     for _bn_zp in $(pidof zygote 2>/dev/null) $(pidof zygote64 2>/dev/null) $(pidof app_process32 2>/dev/null) $(pidof app_process 2>/dev/null); do
-        _bn_zc=$(tr '\000' ' ' 2>/dev/null < "/proc/$_bn_zp/cmdline") || continue
+        _bn_zc=$({ tr '\000' ' ' < "/proc/$_bn_zp/cmdline"; } 2>/dev/null) || continue
         case " $_bn_zc " in *" zygote "*|*" zygote64 "*|*" --zygote "*)
             case " $_bn_z " in *" $_bn_zp "*) ;; *) _bn_z="$_bn_z $_bn_zp" ;; esac ;;
         esac
     done
     if [ -z "$_bn_z" ]; then
         for _bn_zd in /proc/[0-9]*; do
-            _bn_zc=$(tr '\000' ' ' 2>/dev/null < "$_bn_zd/cmdline") || continue
+            _bn_zc=$({ tr '\000' ' ' < "$_bn_zd/cmdline"; } 2>/dev/null) || continue
             case " $_bn_zc " in *" zygote "*|*" zygote64 "*|*" --zygote "*)
                 _bn_z="$_bn_z ${_bn_zd#/proc/}" ;;
             esac
@@ -563,19 +563,19 @@ bgnice_tick() {
     for _bn_d in /proc/[0-9]*; do
         _bn_p=${_bn_d#/proc/}
         [ -f "$W/bgnice/$_bn_p" ] && continue
-        _bn_st=; read -r _bn_st < "$_bn_d/stat" 2>/dev/null || continue
+        _bn_st=; { read -r _bn_st < "$_bn_d/stat"; } 2>/dev/null || continue
         set -- ${_bn_st##*) }
         _bn_ppid=$2
         case " $_bn_z " in *" $_bn_ppid "*) ;; *) continue ;; esac
-        _bn_cmd=; read -r _bn_cmd < "$_bn_d/cmdline" 2>/dev/null || true
+        _bn_cmd=; { read -r _bn_cmd < "$_bn_d/cmdline"; } 2>/dev/null || true
         case "$_bn_cmd" in "$_bn_wr"*|com.zdroid.home*) continue ;; esac
-        _bn_adj=; read -r _bn_adj < "$_bn_d/oom_score_adj" 2>/dev/null || continue
+        _bn_adj=; { read -r _bn_adj < "$_bn_d/oom_score_adj"; } 2>/dev/null || continue
         [ -n "$_bn_adj" ] && [ "$_bn_adj" -ge "$_bn_a" ] 2>/dev/null || continue
         : > "$W/bgnice/$_bn_p.tmp" 2>/dev/null || continue
         for _bn_td in "$_bn_d"/task/[0-9]*; do
             [ -r "$_bn_td/stat" ] || continue
             _bn_t=${_bn_td##*/}
-            _bn_ts=; read -r _bn_ts < "$_bn_td/stat" 2>/dev/null || continue
+            _bn_ts=; { read -r _bn_ts < "$_bn_td/stat"; } 2>/dev/null || continue
             set -- ${_bn_ts##*) }
             [ "$#" -ge 17 ] || continue
             shift 16
