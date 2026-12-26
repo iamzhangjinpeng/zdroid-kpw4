@@ -191,7 +191,7 @@ rm -f "$W/pid" "$W/booted" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W
       "$W/lastinput" "$W/lastpoke" "$W/touchtrace.on" "$W/touchtrace.last" "$W/touchtrace.log" "$W/ui.ready" \
       "$W/dedup.dio_skip" "$W/storage.msg" "$W/wcover.out" "$W/wcover.stuck" "$W/blk_tunables.orig" \
       "$W/wifi.stat" "$W/wifi.idle0" "$W/wifi.wason" "$W/wifi.useroff" "$W/netheal.pid" "$W/netheal.start" "$W/aot.tried" "$W/aot.done" "$W/aot.next" "$W/installing" \
-      "$W/hosts" "$W/cmdline" "$W/gestures" "$W/inject" "$W/weread.act" "$W/fb0.rotate.orig" "$W/epd.log" \
+      "$W/hosts" "$W/cmdline" "$W/gestures" "$W/inject" "$W/weread.act" "$W/weread.trim_ts" "$W/fb0.rotate.orig" "$W/epd.log" \
       "$W/input.log" "$W/input.err" "$W/vdmemd.log" "$W/vdmemd.restarts" "$W/minipanel.log" "$W/shutw.log" "$W/fw-after.log"
 
 # 把 stdout/stderr 挪出系统盘再卸载 ext4 镜像（避免 $SYS busy；限制 /tmp 日志体积防占满 tmpfs）
