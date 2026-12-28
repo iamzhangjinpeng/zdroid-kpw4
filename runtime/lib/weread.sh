@@ -135,6 +135,66 @@ weread_clean_cache() {
     echo "$_diff"
 }
 
+# 微信读书进程 PSS（所有匹配主/子进程之和，单位 MB）。只读 /proc，不走 dumpsys，避免回桌面时锁 AMS。
+weread_pss_mb() {
+    _wp_pkg=${1:-${WEREAD_PKG:-com.tencent.weread.eink}}
+    _wp_pids=$(pidof "$_wp_pkg" 2>/dev/null)
+    [ -n "$_wp_pids" ] || { echo 0; return 0; }
+    _wp_kb=0
+    for _wp_pid in $_wp_pids; do
+        if [ -r "/proc/$_wp_pid/smaps_rollup" ]; then
+            _wp_v=$(awk '/^Pss:/{print $2; exit}' "/proc/$_wp_pid/smaps_rollup" 2>/dev/null)
+        else
+            _wp_v=$(awk '/^Pss:/{s+=$2} END{print s+0}' "/proc/$_wp_pid/smaps" 2>/dev/null)
+        fi
+        case "$_wp_v" in ''|*[!0-9]*) _wp_v=0 ;; esac
+        _wp_kb=$((_wp_kb + _wp_v))
+    done
+    echo $((_wp_kb / 1024))
+}
+
+# 回桌面检查：微信读书 PSS 达到阈值（或 MemAvailable 低于兜底值）时只 force-stop 微信读书。
+# 不杀 ZDroidHome / 输入法 / system_server；杀完后 pidof 为空，不会因回桌面反复触发。
+weread_home_reclaim() {
+    [ "${WEREAD_RECLAIM:-1}" = 1 ] || return 0
+    _wh_pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _wh_pids=$(pidof "$_wh_pkg" 2>/dev/null)
+    [ -n "$_wh_pids" ] || return 0
+
+    _wh_pss=$(weread_pss_mb "$_wh_pkg")
+    case "$_wh_pss" in ''|*[!0-9]*) _wh_pss=0 ;; esac
+    _wh_mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
+    case "$_wh_mem" in ''|*[!0-9]*) _wh_mem=0 ;; esac
+
+    _wh_thr_pss=${WEREAD_RECLAIM_PSS_MB:-180}
+    _wh_thr_mem=${WEREAD_RECLAIM_MEM_MB:-80}
+    case "$_wh_thr_pss" in ''|*[!0-9]*) _wh_thr_pss=180 ;; esac
+    case "$_wh_thr_mem" in ''|*[!0-9]*) _wh_thr_mem=80 ;; esac
+
+    _wh_why=
+    if [ "$_wh_thr_pss" -gt 0 ] && [ "$_wh_pss" -ge "$_wh_thr_pss" ]; then
+        _wh_why="pss=${_wh_pss}MB>=${_wh_thr_pss}MB"
+    elif [ "$_wh_thr_mem" -gt 0 ] && [ "$_wh_mem" -gt 0 ] && [ "$_wh_mem" -lt "$_wh_thr_mem" ]; then
+        _wh_now=$(date +%s 2>/dev/null || echo 0)
+        _wh_last=0
+        [ -r "$W/weread.reclaim.ts" ] && read -r _wh_last < "$W/weread.reclaim.ts" 2>/dev/null || _wh_last=0
+        case "$_wh_last" in ''|*[!0-9]*) _wh_last=0 ;; esac
+        _wh_cool=${WEREAD_RECLAIM_COOLDOWN_S:-600}
+        case "$_wh_cool" in ''|*[!0-9]*) _wh_cool=600 ;; esac
+        if [ "$_wh_now" -gt 0 ] && [ "$_wh_last" -gt 0 ] && [ $((_wh_now - _wh_last)) -lt "$_wh_cool" ] 2>/dev/null; then
+            return 0
+        fi
+        _wh_why="memavail=${_wh_mem}MB<${_wh_thr_mem}MB"
+    else
+        return 0
+    fi
+
+    t "home-reclaim: force-stop $_wh_pkg ($_wh_why)"
+    adb_sh_t 15 "am force-stop $_wh_pkg" >/dev/null 2>&1 || true
+    date +%s > "$W/weread.reclaim.ts" 2>/dev/null || true
+    zd_slog "home-reclaim: force-stop $_wh_pkg ($_wh_why)"
+}
+
 # 从待安装 APK 精确解析包名（纯 Java AXML 解析，不依赖 aapt）
 apk_read_pkg() { # container_apk_path
     _ap=$(adb_sh_t 15 "CLASSPATH=/system/priv-app/ZDroidHome/ZDroidHome.apk app_process /system/bin com.zdroid.home.ApkPkgReader '$1'" 2>/dev/null | tr -d '\r' | tail -n 1)

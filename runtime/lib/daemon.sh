@@ -331,6 +331,8 @@ cmd_listen() {
                 epd_send FULL || true
                 status_write ;;
             status) ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
+            home_check)
+                ( weread_home_reclaim ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
             apply)  settings_apply_live; status_write ;;
             light)
                 case "$_a" in

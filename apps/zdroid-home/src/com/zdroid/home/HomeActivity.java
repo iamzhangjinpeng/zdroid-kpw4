@@ -109,6 +109,7 @@ public class HomeActivity extends Activity {
         } catch (Throwable ignored) {
         }
         HostBridge.writeForegroundPkg("com.zdroid.home");
+        HostBridge.sendCmd("home_check");
         updateClock();
         refreshStatus();
         boolean reopen = mLaunching;
