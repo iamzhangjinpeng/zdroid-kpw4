@@ -157,6 +157,9 @@ weread_pss_mb() {
 weread_mem_hint() { # token
     _mh_tok=${1:-0}
     case "$_mh_tok" in ''|*[!0-9A-Za-z_-]*) _mh_tok=0 ;; esac
+    # 先验 token：已被更新请求取代的直接退出，不白读一遍 smaps（单核上 PSS 汇总不便宜）
+    _mh_latest=$(cat "$X/ctl/mem_hint.req" 2>/dev/null | tr -d '\r\n')
+    [ "$_mh_latest" = "$_mh_tok" ] || return 0
     _mh_suggest=0
     _mh_pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     _mh_pss=0
@@ -194,7 +197,8 @@ weread_mem_hint() { # token
         echo "cooldown_s=$_mh_cool"
     } > "$_mh_tmp" || { rm -f "$_mh_tmp"; return 0; }
     chmod 644 "$_mh_tmp" 2>/dev/null || true
-    # 并发 home_check 时只允许最新请求写结果，避免旧结果覆盖新 token
+    # 计算期间可能又来了新请求：落盘前再验一次 token，旧结果不覆盖新请求。
+    # check 与 mv 之间仍有极小竞态窗口（非原子 CAS），Java 侧 60s 节流下并发命中概率极低。
     _mh_latest=$(cat "$X/ctl/mem_hint.req" 2>/dev/null | tr -d '\r\n')
     if [ "$_mh_latest" != "$_mh_tok" ]; then
         rm -f "$_mh_tmp" 2>/dev/null || true

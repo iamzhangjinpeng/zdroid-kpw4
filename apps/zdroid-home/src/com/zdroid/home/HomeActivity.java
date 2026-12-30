@@ -472,7 +472,13 @@ public class HomeActivity extends Activity {
             card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (mUninstalling || mLaunching || mHintActionInFlight) return;
+                    if (mUninstalling || mLaunching) return;
+                    // 关闭微信读书期间只拦微信读书自己（避免启动与 force-stop 竞态），
+                    // 其他 App 照常打开；拦截时给可见反馈，不再静默锁死整个书架。
+                    if (mHintActionInFlight) {
+                        if (isWeRead) showCountMessage("正在关闭微信读书，请稍候再点", 2000L);
+                        return;
+                    }
                     mLaunching = true;
                     showOpening(v, appLabel);
                     // 先让墨水屏画出「正在打开」，再启动。立刻 startActivity 会把这一帧盖掉。
@@ -837,7 +843,11 @@ public class HomeActivity extends Activity {
 
     private void applyMemoryHint(HostBridge.MemHint hint) {
         if (mMemHintBar == null) return;
-        if (hint == null || !hint.valid) return;
+        if (hint == null || !hint.valid) {
+            // 超时/失败时隐藏旧提示条，不让过期数值留在屏上；下次回桌面会重新检查
+            mMemHintBar.setVisibility(View.GONE);
+            return;
+        }
         if (!hint.suggest) {
             mMemHintBar.setVisibility(View.GONE);
             return;
@@ -895,7 +905,7 @@ public class HomeActivity extends Activity {
                     @Override
                     public void run() {
                         mHintActionInFlight = false;
-                        if (isFinishing() || isDestroyed()) return;
+                        if (isFinishing() || isDestroyed() || !mResumed) return;
                         if (ok) {
                             if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
                             showCountMessage("已关闭微信读书，下次打开将冷启动", 4000L);
