@@ -96,6 +96,10 @@ public class PanelActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        mLastLightEditMs = -10000L;
+        mLastModeEditMs = -10000L;
+        mLastInvertEditMs = -10000L;
+        mLastWifiEditMs = -10000L;
         if (mFinishRunnable != null) {
             mHandler.removeCallbacks(mFinishRunnable);
             mFinishRunnable = null;
