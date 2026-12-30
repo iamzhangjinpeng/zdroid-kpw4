@@ -19,6 +19,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -52,7 +53,8 @@ import java.util.Set;
 public class HomeActivity extends Activity {
     private static final String WEREAD_PKG = "com.tencent.weread.eink";
     private static final String PREFS = "zdroid_home";
-    private static final String KEY_HINT_DISMISS_UNTIL = "mem_hint_dismiss_until";
+    private static final String KEY_HINT_DISMISS_ELAPSED = "mem_hint_dismiss_elapsed";
+    private static final String KEY_HINT_DISMISS_BOOT_MS = "mem_hint_dismiss_boot_ms";
     private static final int COLS = 3;
 
     private static final Set<String> HIDDEN_PKGS = new HashSet<String>();
@@ -85,6 +87,9 @@ public class HomeActivity extends Activity {
     private Runnable mResetKindleRunnable;
     private boolean mResumed = false;
     private boolean mHintActionInFlight = false;
+    private boolean mHintInitialCheckDone = false;
+    private boolean mLaunchedWeRead = false;
+    private long mLastHintCheckMs = 0L;
     private int mHintRequestSeq = 0;
     private int mHintCooldownSec = 1800;
     private float mDensity = 2.0f;
@@ -123,7 +128,14 @@ public class HomeActivity extends Activity {
         HostBridge.writeForegroundPkg("com.zdroid.home");
         updateClock();
         refreshStatus();
-        checkMemoryHint();
+        boolean fromWeRead = mLaunchedWeRead;
+        mLaunchedWeRead = false;
+        long nowMs = SystemClock.elapsedRealtime();
+        if (fromWeRead || !mHintInitialCheckDone || nowMs - mLastHintCheckMs >= 60000L) {
+            mHintInitialCheckDone = true;
+            mLastHintCheckMs = nowMs;
+            checkMemoryHint();
+        }
         boolean reopen = mLaunching;
         mLaunching = false;
         if (reopen && mCountView != null && !mUninstalling) {
@@ -764,7 +776,7 @@ public class HomeActivity extends Activity {
             startActivity(i);
             overridePendingTransition(0, 0);
             HostBridge.writeForegroundPkg(pkg);
-            if (WEREAD_PKG.equals(pkg)) clearMemoryHintDismiss();
+            if (WEREAD_PKG.equals(pkg)) onWeReadLaunched();
             return true;
         } catch (Throwable ignored) {
             try {
@@ -776,7 +788,7 @@ public class HomeActivity extends Activity {
                     startActivity(fallback);
                     overridePendingTransition(0, 0);
                     HostBridge.writeForegroundPkg(pkg);
-                    if (WEREAD_PKG.equals(pkg)) clearMemoryHintDismiss();
+                    if (WEREAD_PKG.equals(pkg)) onWeReadLaunched();
                     return true;
                 }
             } catch (Throwable ignored2) {
@@ -785,9 +797,25 @@ public class HomeActivity extends Activity {
         return false;
     }
 
+    private void onWeReadLaunched() {
+        mLaunchedWeRead = true;
+        clearMemoryHintDismiss();
+    }
+
+    private boolean isMemoryHintDismissed() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        long deadline = sp.getLong(KEY_HINT_DISMISS_ELAPSED, 0L);
+        if (deadline <= 0L) return false;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (nowElapsed >= deadline) return false;
+        long savedBootMs = sp.getLong(KEY_HINT_DISMISS_BOOT_MS, 0L);
+        long nowBootMs = System.currentTimeMillis() - nowElapsed;
+        if (savedBootMs <= 0L || Math.abs(nowBootMs - savedBootMs) > 300000L) return false;
+        return true;
+    }
+
     private void checkMemoryHint() {
-        long until = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_HINT_DISMISS_UNTIL, 0L);
-        if (until > 0L && System.currentTimeMillis() < until) {
+        if (isMemoryHintDismissed()) {
             if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
             return;
         }
@@ -815,8 +843,7 @@ public class HomeActivity extends Activity {
             return;
         }
         mHintCooldownSec = Math.max(0, hint.cooldownSec);
-        long until = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_HINT_DISMISS_UNTIL, 0L);
-        if (System.currentTimeMillis() < until) {
+        if (isMemoryHintDismissed()) {
             mMemHintBar.setVisibility(View.GONE);
             return;
         }
@@ -833,18 +860,24 @@ public class HomeActivity extends Activity {
 
     private void dismissMemoryHint() {
         if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
-        long until = 0L;
-        if (mHintCooldownSec > 0) {
-            until = System.currentTimeMillis() + mHintCooldownSec * 1000L;
-        }
         SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
-        if (until > 0L) ed.putLong(KEY_HINT_DISMISS_UNTIL, until);
-        else ed.remove(KEY_HINT_DISMISS_UNTIL);
+        if (mHintCooldownSec > 0) {
+            long nowElapsed = SystemClock.elapsedRealtime();
+            long bootMs = System.currentTimeMillis() - nowElapsed;
+            ed.putLong(KEY_HINT_DISMISS_ELAPSED, nowElapsed + mHintCooldownSec * 1000L);
+            ed.putLong(KEY_HINT_DISMISS_BOOT_MS, bootMs);
+        } else {
+            ed.remove(KEY_HINT_DISMISS_ELAPSED);
+            ed.remove(KEY_HINT_DISMISS_BOOT_MS);
+        }
         ed.apply();
     }
 
     private void clearMemoryHintDismiss() {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_HINT_DISMISS_UNTIL).apply();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(KEY_HINT_DISMISS_ELAPSED)
+                .remove(KEY_HINT_DISMISS_BOOT_MS)
+                .apply();
         if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
     }
 

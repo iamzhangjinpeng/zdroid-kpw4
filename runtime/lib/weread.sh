@@ -192,7 +192,15 @@ weread_mem_hint() { # token
         echo "pss_thr=$_mh_thr_pss"
         echo "mem_thr=$_mh_thr_mem"
         echo "cooldown_s=$_mh_cool"
-    } > "$_mh_tmp" && chmod 644 "$_mh_tmp" && mv -f "$_mh_tmp" "$X/ctl/mem_hint" || rm -f "$_mh_tmp"
+    } > "$_mh_tmp" || { rm -f "$_mh_tmp"; return 0; }
+    chmod 644 "$_mh_tmp" 2>/dev/null || true
+    # 并发 home_check 时只允许最新请求写结果，避免旧结果覆盖新 token
+    _mh_latest=$(cat "$X/ctl/mem_hint.req" 2>/dev/null | tr -d '\r\n')
+    if [ "$_mh_latest" != "$_mh_tok" ]; then
+        rm -f "$_mh_tmp" 2>/dev/null || true
+        return 0
+    fi
+    mv -f "$_mh_tmp" "$X/ctl/mem_hint" 2>/dev/null || rm -f "$_mh_tmp"
     if [ "$_mh_suggest" = 1 ]; then
         t "home-hint: suggest restart $_mh_pkg ($_mh_why)"
     fi
