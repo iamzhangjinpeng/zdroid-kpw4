@@ -171,19 +171,23 @@ public final class HostBridge {
         IO.execute(new Runnable() {
             @Override
             public void run() {
+                final String before = readFileText(STATUS_FILE);
                 writeFifo("status");
-                if (delayMs <= 0L) {
-                    final Status st = readStatusSync();
-                    if (cb != null) cb.onStatus(st);
-                } else {
-                    SCHED.schedule(new Runnable() {
-                        @Override
-                        public void run() {
-                            final Status st = readStatusSync();
-                            if (cb != null) cb.onStatus(st);
+                final long startNs = System.nanoTime();
+                SCHED.schedule(new Runnable() {
+                    @Override
+                    public void run() {
+                        long elapsedMs = (System.nanoTime() - startNs) / 1000000L;
+                        String current = readFileText(STATUS_FILE);
+                        boolean updated = current != null && !current.equals(before);
+                        if (!updated && elapsedMs < 1600L) {
+                            SCHED.schedule(this, 80L, TimeUnit.MILLISECONDS);
+                            return;
                         }
-                    }, delayMs, TimeUnit.MILLISECONDS);
-                }
+                        final Status st = readStatusSync();
+                        if (cb != null) cb.onStatus(st);
+                    }
+                }, Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
             }
         });
     }
@@ -349,6 +353,27 @@ public final class HostBridge {
             }
         }
         return map;
+    }
+
+    private static String readFileText(String path) {
+        File f = new File(path);
+        if (!f.canRead()) return null;
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private static String readFirstLine(String path) {

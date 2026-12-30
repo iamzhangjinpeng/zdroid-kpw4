@@ -14,8 +14,10 @@ status_write() {
     [ "$_wifi" = 1 ] && _wname=$(wifi_ssid)
     _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
     _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
+    read -r _seq _ < /proc/uptime 2>/dev/null
     _st_tmp="$X/ctl/status.tmp.$(exec sh -c 'echo $PPID')"
     {
+        echo "status_seq=${_seq:-0}"
         echo "battery=${_bat:-0}"
         echo "charging=${_chg:-0}"
         echo "light=${_fl:-0}"
@@ -337,7 +339,8 @@ cmd_listen() {
                     ''|*[!0-9]*) ;;
                     *)
                         zd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto 0 2>/dev/null || true
-                        zd_timeout 5 lipc-set-prop -i com.lab126.powerd flIntensity "$_a" 2>/dev/null || true ;;
+                        zd_timeout 5 lipc-set-prop -i com.lab126.powerd flIntensity "$_a" 2>/dev/null || true
+                        ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
                 esac ;;
             wifi)
                 case "$_a" in
@@ -382,7 +385,8 @@ cmd_listen() {
                 [ "$_c" = fl_up ] && _fl_n=$((_fl_c + 1)) || _fl_n=$((_fl_c - 1))
                 [ "$_fl_n" -lt 0 ] && _fl_n=0; [ "$_fl_n" -gt "$_fl_m" ] && _fl_n=$_fl_m
                 zd_timeout 5 lipc-set-prop -i "$_fl_p" flAuto 0 2>/dev/null || true
-                zd_timeout 5 lipc-set-prop -i "$_fl_p" flIntensity "$_fl_n" 2>/dev/null || true ;;
+                zd_timeout 5 lipc-set-prop -i "$_fl_p" flIntensity "$_fl_n" 2>/dev/null || true
+                ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
             mode_hd)
                 printf 'KFB_SMOOTH=3\nKFB_MODE=1\nKFB_HOLD=0\nKFB_SETTLE=24\n' > "$X/ctl/settings.new"
                 settings_apply_live

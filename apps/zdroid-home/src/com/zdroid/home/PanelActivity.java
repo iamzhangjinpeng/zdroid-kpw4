@@ -96,6 +96,10 @@ public class PanelActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        mLastLightEditMs = -10000L;
+        mLastModeEditMs = -10000L;
+        mLastInvertEditMs = -10000L;
+        mLastWifiEditMs = -10000L;
         if (mFinishRunnable != null) {
             mHandler.removeCallbacks(mFinishRunnable);
             mFinishRunnable = null;
@@ -108,7 +112,7 @@ public class PanelActivity extends Activity {
             mFeedback.setText("");
             mFeedback.invalidate();
         }
-        applyStatus(HostBridge.readStatusSync());
+        // 复用已有面板时不要先用磁盘旧缓存覆盖本地刚操作的状态，等异步刷新到新鲜状态再应用
         refreshStatus(220L);
     }
 
