@@ -112,7 +112,7 @@ public class PanelActivity extends Activity {
             mFeedback.setText("");
             mFeedback.invalidate();
         }
-        applyStatus(HostBridge.readStatusSync());
+        // 复用已有面板时不要先用磁盘旧缓存覆盖本地刚操作的状态，等异步刷新到新鲜状态再应用
         refreshStatus(220L);
     }
 

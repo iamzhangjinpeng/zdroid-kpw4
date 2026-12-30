@@ -171,14 +171,15 @@ public final class HostBridge {
         IO.execute(new Runnable() {
             @Override
             public void run() {
-                final long beforeMs = new File(STATUS_FILE).lastModified();
+                final String before = readFileText(STATUS_FILE);
                 writeFifo("status");
                 final long startNs = System.nanoTime();
                 SCHED.schedule(new Runnable() {
                     @Override
                     public void run() {
                         long elapsedMs = (System.nanoTime() - startNs) / 1000000L;
-                        boolean updated = new File(STATUS_FILE).lastModified() != beforeMs;
+                        String current = readFileText(STATUS_FILE);
+                        boolean updated = current != null && !current.equals(before);
                         if (!updated && elapsedMs < 1600L) {
                             SCHED.schedule(this, 80L, TimeUnit.MILLISECONDS);
                             return;
@@ -352,6 +353,27 @@ public final class HostBridge {
             }
         }
         return map;
+    }
+
+    private static String readFileText(String path) {
+        File f = new File(path);
+        if (!f.canRead()) return null;
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private static String readFirstLine(String path) {
