@@ -333,6 +333,15 @@ cmd_listen() {
                 epd_send FULL || true
                 status_write ;;
             status) ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
+            home_check)
+                _hmt=$_a
+                case "$_hmt" in ''|*[!0-9A-Za-z_-]*) _hmt=0 ;; esac
+                printf '%s\n' "$_hmt" > "$X/ctl/mem_hint.req" 2>/dev/null || true
+                ( weread_mem_hint "$_hmt" ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
+            weread_close)
+                ( _tok=$_a
+                  case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=0 ;; esac
+                  weread_close_bg "$_tok" ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
             apply)  settings_apply_live; status_write ;;
             light)
                 case "$_a" in
