@@ -332,7 +332,13 @@ cmd_listen() {
                 status_write ;;
             status) ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
             home_check)
-                ( weread_home_reclaim ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
+                ( _tok=$_a
+                  case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=0 ;; esac
+                  weread_mem_hint "$_tok" ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
+            weread_close)
+                ( _tok=$_a
+                  case "$_tok" in ''|*[!0-9A-Za-z_-]*) _tok=0 ;; esac
+                  weread_close_bg "$_tok" ) </dev/null >>"$LOG" 2>&1 3>&- & ;;
             apply)  settings_apply_live; status_write ;;
             light)
                 case "$_a" in

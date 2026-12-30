@@ -153,46 +153,80 @@ weread_pss_mb() {
     echo $((_wp_kb / 1024))
 }
 
-# 回桌面检查：微信读书 PSS 达到阈值（或 MemAvailable 低于兜底值）时只 force-stop 微信读书。
-# 不杀 ZDroidHome / 输入法 / system_server；杀完后 pidof 为空，不会因回桌面反复触发。
-weread_home_reclaim() {
-    [ "${WEREAD_RECLAIM:-1}" = 1 ] || return 0
-    _wh_pkg=${WEREAD_PKG:-com.tencent.weread.eink}
-    _wh_pids=$(pidof "$_wh_pkg" 2>/dev/null)
-    [ -n "$_wh_pids" ] || return 0
+# 回桌面内存提示：只检查和写结果文件，绝不自动杀进程；由用户在桌面决定是否重启微信读书。
+weread_mem_hint() { # token
+    _mh_tok=${1:-0}
+    case "$_mh_tok" in ''|*[!0-9A-Za-z_-]*) _mh_tok=0 ;; esac
+    _mh_suggest=0
+    _mh_pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _mh_pss=0
+    _mh_mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
+    case "$_mh_mem" in ''|*[!0-9]*) _mh_mem=0 ;; esac
 
-    _wh_pss=$(weread_pss_mb "$_wh_pkg")
-    case "$_wh_pss" in ''|*[!0-9]*) _wh_pss=0 ;; esac
-    _wh_mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
-    case "$_wh_mem" in ''|*[!0-9]*) _wh_mem=0 ;; esac
+    _mh_thr_pss=${WEREAD_HINT_PSS_MB:-180}
+    _mh_thr_mem=${WEREAD_HINT_MEM_MB:-80}
+    _mh_cool=${WEREAD_HINT_COOLDOWN_S:-1800}
+    case "$_mh_thr_pss" in ''|*[!0-9]*) _mh_thr_pss=180 ;; esac
+    case "$_mh_thr_mem" in ''|*[!0-9]*) _mh_thr_mem=80 ;; esac
+    case "$_mh_cool" in ''|*[!0-9]*) _mh_cool=1800 ;; esac
 
-    _wh_thr_pss=${WEREAD_RECLAIM_PSS_MB:-180}
-    _wh_thr_mem=${WEREAD_RECLAIM_MEM_MB:-80}
-    case "$_wh_thr_pss" in ''|*[!0-9]*) _wh_thr_pss=180 ;; esac
-    case "$_wh_thr_mem" in ''|*[!0-9]*) _wh_thr_mem=80 ;; esac
-
-    _wh_why=
-    if [ "$_wh_thr_pss" -gt 0 ] && [ "$_wh_pss" -ge "$_wh_thr_pss" ]; then
-        _wh_why="pss=${_wh_pss}MB>=${_wh_thr_pss}MB"
-    elif [ "$_wh_thr_mem" -gt 0 ] && [ "$_wh_mem" -gt 0 ] && [ "$_wh_mem" -lt "$_wh_thr_mem" ]; then
-        _wh_now=$(date +%s 2>/dev/null || echo 0)
-        _wh_last=0
-        [ -r "$W/weread.reclaim.ts" ] && read -r _wh_last < "$W/weread.reclaim.ts" 2>/dev/null || _wh_last=0
-        case "$_wh_last" in ''|*[!0-9]*) _wh_last=0 ;; esac
-        _wh_cool=${WEREAD_RECLAIM_COOLDOWN_S:-600}
-        case "$_wh_cool" in ''|*[!0-9]*) _wh_cool=600 ;; esac
-        if [ "$_wh_now" -gt 0 ] && [ "$_wh_last" -gt 0 ] && [ $((_wh_now - _wh_last)) -lt "$_wh_cool" ] 2>/dev/null; then
-            return 0
+    _mh_why=
+    if [ "${WEREAD_HINT:-1}" = 1 ] && pidof "$_mh_pkg" >/dev/null 2>&1; then
+        _mh_pss=$(weread_pss_mb "$_mh_pkg")
+        case "$_mh_pss" in ''|*[!0-9]*) _mh_pss=0 ;; esac
+        if [ "$_mh_thr_pss" -gt 0 ] && [ "$_mh_pss" -ge "$_mh_thr_pss" ]; then
+            _mh_suggest=1
+            _mh_why="pss=${_mh_pss}MB>=${_mh_thr_pss}MB"
+        elif [ "$_mh_thr_mem" -gt 0 ] && [ "$_mh_mem" -gt 0 ] && [ "$_mh_mem" -lt "$_mh_thr_mem" ]; then
+            _mh_suggest=1
+            _mh_why="memavail=${_mh_mem}MB<${_mh_thr_mem}MB"
         fi
-        _wh_why="memavail=${_wh_mem}MB<${_wh_thr_mem}MB"
-    else
-        return 0
     fi
 
-    t "home-reclaim: force-stop $_wh_pkg ($_wh_why)"
-    adb_sh_t 15 "am force-stop $_wh_pkg" >/dev/null 2>&1 || true
-    date +%s > "$W/weread.reclaim.ts" 2>/dev/null || true
-    zd_slog "home-reclaim: force-stop $_wh_pkg ($_wh_why)"
+    _mh_tmp="$X/ctl/mem_hint.tmp.$(exec sh -c 'echo $PPID')"
+    {
+        echo "seq=$_mh_tok"
+        echo "suggest=$_mh_suggest"
+        echo "pss=$_mh_pss"
+        echo "memavail=$_mh_mem"
+        echo "pss_thr=$_mh_thr_pss"
+        echo "mem_thr=$_mh_thr_mem"
+        echo "cooldown_s=$_mh_cool"
+    } > "$_mh_tmp" && chmod 644 "$_mh_tmp" && mv -f "$_mh_tmp" "$X/ctl/mem_hint" || rm -f "$_mh_tmp"
+    if [ "$_mh_suggest" = 1 ]; then
+        t "home-hint: suggest restart $_mh_pkg ($_mh_why)"
+    fi
+}
+
+# 用户点击桌面「重启微信读书」后执行：只 force-stop 微信读书，由用户决定何时再打开。
+weread_close_bg() { # token
+    _wc_tok=${1:-0}
+    case "$_wc_tok" in ''|*[!0-9A-Za-z_-]*) _wc_tok=0 ;; esac
+    _wc_pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _wc_res=OK
+    _wc_fg=$(cat "$X/fg" 2>/dev/null | tr -d '\r\n')
+    if [ "$_wc_fg" != "com.zdroid.home" ]; then
+        _wc_res=ERR
+        t "home-hint: skipped close $_wc_pkg (foreground=$_wc_fg)"
+    else
+        _wc_pids=$(pidof "$_wc_pkg" 2>/dev/null)
+        if [ -n "$_wc_pids" ]; then
+            adb_sh_t 15 "am force-stop $_wc_pkg" >/dev/null 2>&1 || true
+            _wc_i=0
+            while [ -n "$(pidof "$_wc_pkg" 2>/dev/null)" ] && [ "$_wc_i" -lt 15 ]; do
+                usleep 100000 2>/dev/null || sleep 1
+                _wc_i=$((_wc_i + 1))
+            done
+            if [ -n "$(pidof "$_wc_pkg" 2>/dev/null)" ]; then
+                _wc_res=ERR
+            else
+                t "home-hint: user closed $_wc_pkg via home banner"
+            fi
+        fi
+    fi
+    _wc_tmp="$X/ctl/weread_close.result.tmp.$(exec sh -c 'echo $PPID')"
+    printf '%s|%s\n' "$_wc_res" "$_wc_tok" > "$_wc_tmp" && chmod 644 "$_wc_tmp" \
+        && mv -f "$_wc_tmp" "$X/ctl/weread_close.result" || rm -f "$_wc_tmp"
 }
 
 # 从待安装 APK 精确解析包名（纯 Java AXML 解析，不依赖 aapt）
