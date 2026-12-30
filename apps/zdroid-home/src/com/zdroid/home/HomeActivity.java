@@ -475,8 +475,8 @@ public class HomeActivity extends Activity {
                     if (mUninstalling || mLaunching) return;
                     // 关闭微信读书期间只拦微信读书自己（避免启动与 force-stop 竞态），
                     // 其他 App 照常打开；拦截时给可见反馈，不再静默锁死整个书架。
-                    if (mHintActionInFlight) {
-                        if (isWeRead) showCountMessage("正在关闭微信读书，请稍候再点", 2000L);
+                    if (mHintActionInFlight && isWeRead) {
+                        showCountMessage("正在关闭微信读书，请稍候再点", 2000L);
                         return;
                     }
                     mLaunching = true;
@@ -905,7 +905,7 @@ public class HomeActivity extends Activity {
                     @Override
                     public void run() {
                         mHintActionInFlight = false;
-                        if (isFinishing() || isDestroyed() || !mResumed) return;
+                        if (isFinishing() || isDestroyed()) return;
                         if (ok) {
                             if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
                             showCountMessage("已关闭微信读书，下次打开将冷启动", 4000L);
