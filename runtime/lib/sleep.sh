@@ -197,6 +197,47 @@ sleep_reconcile() {
     sleep_apply "$_sr_s"
 }
 
+# 锁屏冻结前按需给微信读书瘦身：私有内存（statm private + VmSwap）>= WEREAD_TRIM_MB 且距上次满 30 分钟才触发
+_weread_priv_mb() { # pid -> stdout MB
+    _wp_p=$1
+    _wp_r=0; _wp_s=0; _wp_sw=0
+    { read -r _ _wp_r _wp_s _ < "/proc/$_wp_p/statm"; } 2>/dev/null || return 1
+    case "$_wp_r:$_wp_s" in ''|*[!0-9:]*) return 1 ;; esac
+    _wp_priv=$((_wp_r - _wp_s))
+    [ "$_wp_priv" -lt 0 ] && _wp_priv=0
+    _wp_sw=$(awk '/^VmSwap:/{print $2; exit}' "/proc/$_wp_p/status" 2>/dev/null)
+    case "$_wp_sw" in ''|*[!0-9]*) _wp_sw=0 ;; esac
+    echo $(( (_wp_priv * 4 + _wp_sw) / 1024 ))
+}
+
+weread_sleep_trim() {
+    _wt_lim=${WEREAD_TRIM_MB:-140}
+    case "$_wt_lim" in 0|''|*[!0-9]*) return 0 ;; esac
+    [ -f "$W/booted" ] && [ -f "$W/ui.ready" ] || return 0
+    _wt_pkg=${WEREAD_PKG:-com.tencent.weread.eink}
+    _wt_pid=$(pidof "$_wt_pkg" 2>/dev/null | awk '{print $1}')
+    [ -n "$_wt_pid" ] || return 0
+    _wt_mb=$(_weread_priv_mb "$_wt_pid") || return 0
+    [ "${_wt_mb:-0}" -ge "$_wt_lim" ] 2>/dev/null || return 0
+
+    read -r _wt_now _ < /proc/uptime 2>/dev/null || _wt_now=0
+    _wt_now=${_wt_now%%.*}
+    _wt_last=0
+    { read -r _wt_last < "$W/weread.trim_ts"; } 2>/dev/null || _wt_last=0
+    case "$_wt_now:$_wt_last" in *[!0-9:]*) _wt_last=0 ;; esac
+    if [ "${_wt_now:-0}" -gt 0 ] && [ "${_wt_last:-0}" -gt 0 ] \
+       && [ "$_wt_now" -ge "$_wt_last" ] && [ $((_wt_now - _wt_last)) -lt 1800 ] 2>/dev/null; then
+        return 0
+    fi
+
+    printf '%s\n' "$_wt_now" > "$W/weread.trim_ts" 2>/dev/null || true
+    adb_sh_t 5 "am send-trim-memory $_wt_pkg RUNNING_LOW" >/dev/null 2>&1 || true
+    sleep 1
+    _wt_after=$(_weread_priv_mb "$_wt_pid" 2>/dev/null || echo "?")
+    t "sleep: trimmed $_wt_pkg memory (${_wt_mb}MB -> ${_wt_after}MB, limit=${_wt_lim}MB)"
+    return 0
+}
+
 sleep_apply() { # saver | active（带互斥锁，避免事件与轮询并发双重冻结/解冻）
     if ! mkdir "$W/sleep.lock" 2>/dev/null; then
         _sl_m=$(stat -c %Y "$W/sleep.lock" 2>/dev/null)
@@ -251,6 +292,14 @@ sleep_apply_body() { # saver | active
                     sleep 1
                     _sec=$(date +%S); _sec=${_sec#0}
                 done
+                touch "$W/sleep.lock" 2>/dev/null || true
+                weread_sleep_trim
+                if [ "$(sleep_state)" = active ]; then
+                    echo active > "$W/sleep.cur"
+                    rm -f "$X/ctl/sleep" "$W/saver_frozen" "$W/saver_nofreeze"
+                    epd_send FULL || true
+                    return 0
+                fi
                 if android_freeze; then
                     rm -f "$W/saver_nofreeze"; touch "$W/saver_frozen"
                 else

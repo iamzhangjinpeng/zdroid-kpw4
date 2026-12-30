@@ -453,7 +453,9 @@ kpw4_android_props() {
     _bp_set "$_f" debug.sf.nobootanimation 1
     _bp_set "$_f" persist.sys.strictmode.disable true
     _bp_set "$_f" dalvik.vm.heapstartsize 24m
-    _bp_set "$_f" dalvik.vm.heapgrowthlimit 128m
+    # 微信读书 2.1.2 手写批注层 FullScreenHandWritingView 会申请 6.2MB 整屏非移动位图；
+    # 128m 上限在长时间阅读后易触发 OOM 闪退，提至 160m 留出堆余量（配合 KINDLE_UI=stop + 256MB zram）
+    _bp_set "$_f" dalvik.vm.heapgrowthlimit 160m
     _bp_set "$_f" dalvik.vm.heapsize 192m
     _bp_set "$_f" dalvik.vm.heapminfree 6m
     _bp_set "$_f" dalvik.vm.heapmaxfree 24m
@@ -466,7 +468,10 @@ kpw4_android_props() {
     _bp_set "$_f" dalvik.vm.jitmaxsize "${JIT_MAX_SIZE:-8m}"
     _bp_set "$_f" dalvik.vm.jit.codecachesize "${JIT_MAX_SIZE:-8m}"
     _bp_set "$_f" dalvik.vm.jitthreshold "${JIT_THRESHOLD:-3000}"
-    _bp_set "$_f" dalvik.vm.extra-opts -XX:DisableHSpaceCompactForOOM
+    # 保留 ART 临近 OOM 时的 HSpace 压缩防线，防止 6.2MB 整屏位图直接 OOM；清理旧测试版写入的禁用项
+    if grep -qxF 'dalvik.vm.extra-opts=-XX:DisableHSpaceCompactForOOM' "$_f" 2>/dev/null; then
+        sed -i '/^dalvik\.vm\.extra-opts=-XX:DisableHSpaceCompactForOOM$/d' "$_f"
+    fi
     _bp_set "$_f" pm.dexopt.first-boot verify-at-runtime
     _bp_set "$_f" pm.dexopt.boot verify-at-runtime
     _bp_set "$_f" pm.dexopt.install verify-at-runtime
