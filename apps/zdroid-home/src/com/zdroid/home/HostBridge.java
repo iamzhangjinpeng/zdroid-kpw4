@@ -283,7 +283,8 @@ public final class HostBridge {
                             if (cb != null) cb.onResult(false);
                             return;
                         }
-                        if ((System.nanoTime() - startNs) / 1000000L < 20000L) {
+                        // 宿主最坏耗时：adb_sh_t 15s + 退出等待 15×1s fallback = 30s，这里留 5s 余量
+                        if ((System.nanoTime() - startNs) / 1000000L < 35000L) {
                             SCHED.schedule(this, 150L, TimeUnit.MILLISECONDS);
                             return;
                         }
