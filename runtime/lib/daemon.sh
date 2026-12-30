@@ -14,8 +14,10 @@ status_write() {
     [ "$_wifi" = 1 ] && _wname=$(wifi_ssid)
     _mem=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo 2>/dev/null)
     _disk=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2 {print $4}')
+    read -r _seq _ < /proc/uptime 2>/dev/null
     _st_tmp="$X/ctl/status.tmp.$(exec sh -c 'echo $PPID')"
     {
+        echo "status_seq=${_seq:-0}"
         echo "battery=${_bat:-0}"
         echo "charging=${_chg:-0}"
         echo "light=${_fl:-0}"
