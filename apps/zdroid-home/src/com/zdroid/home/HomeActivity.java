@@ -85,7 +85,6 @@ public class HomeActivity extends Activity {
     private String mLastShelfSig = null;
     private Runnable mResetCountRunnable;
     private Runnable mResetKindleRunnable;
-    private boolean mResumed = false;
     private boolean mHintActionInFlight = false;
     private boolean mHintInitialCheckDone = false;
     private boolean mLaunchedWeRead = false;
@@ -112,7 +111,6 @@ public class HomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         overridePendingTransition(0, 0);
-        mResumed = true;
         if (mResetKindleRunnable != null) {
             mHandler.removeCallbacks(mResetKindleRunnable);
             mResetKindleRunnable = null;
@@ -143,12 +141,6 @@ public class HomeActivity extends Activity {
             mCountView.invalidate();
         }
         populateShelf(reopen);
-    }
-
-    @Override
-    protected void onPause() {
-        mResumed = false;
-        super.onPause();
     }
 
     @Override
@@ -832,7 +824,7 @@ public class HomeActivity extends Activity {
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (isFinishing() || isDestroyed() || !mResumed) return;
+                        if (isFinishing() || isDestroyed()) return;
                         if (seq != mHintRequestSeq) return;
                         applyMemoryHint(hint);
                     }
