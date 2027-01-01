@@ -2,7 +2,7 @@
 
 > **适用范围（请先核对）**
 > - **仅针对机型**：**Kindle Paperwhite 4**（第 10 代，内核 `4.1.15-lab126`，已内置固件 `5.15.1` / `5.16.10.0.1` / `5.17.1.0.3` / `5.18.1` 驱动；**KPW3 / KPW5 / Oasis / Scribe 等其他机型不可用**）。
-> - **仅针对优化版本**：**微信读书墨水屏版 `2.1.2`**（实机完整验证于 **KPW4 5.18.1 + 微信读书 2.1.2**；其他版本微信读书未做完整实测）。
+> - **适配的微信读书版本**：**微信读书墨水屏版 `2.1.2` / `2.1.4`**（`2.1.2` 实机完整验证于 **KPW4 5.18.1**；`2.1.4` 已核对官方包：同包名 `com.tencent.weread.eink`、同签名，Manifest/组件清单与 `2.1.2` 一致，代码仅小幅修补，待真机完整实测；其他版本未做完整实测）。
 > - **前提条件**：Kindle 已越狱，且书架里已经能直接点击运行 `.sh` 脚本（例如已装 WinterBreak / `sh_integration_launcher`，书架里能跑 `KOReader.sh` / `kTerm.sh` 的环境）。
 
 专为 **KPW4（单核 Cortex-A9 / 512 MB 内存 / 1072×1448 300 ppi）** 从零编写的极简启动器：去掉多机型冗余包袱，**无需 SSH、无需懂命令行**，直接从本仓库下载文件拷入 Kindle，在书架点击图标即可完成离线安装、启动微信读书、合盖休眠与安全返回 Kindle 书架。
@@ -57,7 +57,8 @@ sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
 1. **打开本仓库的 [Releases (`v1.2.2`)](https://github.com/iamzhangjinpeng/zdroid-kpw4/releases/tag/v1.2.2) 页面，在同一个页面里下载两个文件**：
    - **`Source code (zip)`**：本启动器的最新完整脚本代码（解压后得到 `zdroid-kpw4-1.2.2` 文件夹）；
    - **`zdroid-kpw4-assets-offline.tar.gz`**（约 127 MB）：KPW4 纯开源离线底座包（已内置最新 `hwcomposer.kindle.so 0.4.122`、`vdminipanel 0.4.88` 与全套 4 档固件 `vdloop.ko`，开箱即用 `vdloop` Mode 2）。自编译的 `veradroid-epd`（600ms 延迟全刷 + `fb.lock` 防撕裂）在源码包的 `prebuilt/kpw4/veradroid-epd` 里。
-2. **微信读书墨水屏版 `2.1.2` APK**：请自行从官方渠道下载（闭源商业软件，本仓库不提供下载）。
+2. **微信读书墨水屏版 `2.1.4`（或 `2.1.2`）APK**：请自行从官方渠道下载（闭源商业软件，本仓库不提供下载）。
+   - 官方下载入口：<https://ink.qq.com/> →「第三方墨水屏」→ 下载通用 APK；当前官方直链版本为 `2.1.4.10245913_900`。
 
 ---
 
@@ -70,14 +71,14 @@ sh tools/deploy-kpw4.sh --usb /Volumes/Kindle && sync
    - 在 Kindle 根目录新建两个文件夹：`zdroid-kpw4-src` 和 `zdroid-apks`；
    - 把 `zdroid-kpw4-1.2.2` 里的 `runtime`、`config`、`entries`、`installer`、`tools`、`assets`、`prebuilt`、`LICENSE` 这 8 项全部复制到 Kindle 的 **`zdroid-kpw4-src/`** 里；
    - 把 `zdroid-kpw4-1.2.2/entries/ZDroid-Install.sh` 复制到 Kindle 的 **`documents/`** 里；
-   - 把你准备好的 **微信读书 `2.1.2` APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
+   - 把你准备好的 **微信读书 `2.1.4`（或 `2.1.2`）APK** 复制到 Kindle 的 **`zdroid-apks/`** 里。
 4. **拷贝完成后，拔线前请对照下面核对 Kindle U 盘目录结构**（最常见报错 `Missing .../assets/bin` 都是因为忘了解压 `.tar.gz` 或多套/少套了一层 `assets` 文件夹）：
    ```text
    Kindle 根目录/
    ├── documents/
    │   └── ZDroid-Install.sh
    ├── zdroid-apks/
-   │   └── 微信读书_2.1.2.apk
+   │   └── 微信读书_2.1.4.apk
    └── zdroid-kpw4-src/
        ├── runtime/
        ├── config/
@@ -108,8 +109,8 @@ sh tools/prepare-assets.sh --verify
 # 2. 一键写入离线安装包到 Kindle（macOS 默认挂载在 /Volumes/Kindle）
 sh tools/deploy-kpw4.sh --stage-usb /Volumes/Kindle
 
-# 3. 放入你本地下载的微信读书 2.1.2 APK 并刷盘
-cp /你的下载路径/weread_2.1.2*.apk /Volumes/Kindle/zdroid-apks/
+# 3. 放入你本地下载的微信读书 2.1.4（或 2.1.2）APK 并刷盘
+cp /你的下载路径/weread_2.1.4*.apk /Volumes/Kindle/zdroid-apks/
 sync
 ```
 执行完成后，安全弹出 Kindle 拔线即可。
@@ -132,7 +133,7 @@ sync
 1. 在书架点击 **`ZDroid WeRead`**。
 2. **第 1 次启动会发生什么（总计约 3–5 分钟，仅首次如此）**：
    - 屏幕提示 `正在启动微信读书 (ZDroid KPW4)…`（后台会自动停掉 Kindle 原生书库框架，腾出约 110 MB 真物理内存）；
-   - 自动安装你放进 `zdroid-apks/` 的微信读书 2.1.2 APK，并删掉安装包腾出空间；
+   - 自动安装你放进 `zdroid-apks/` 的微信读书 2.1.4（或 2.1.2）APK，并删掉安装包腾出空间；
    - 自动禁用 13 个无用后台组件（包含 512 MB 内存下最容易触发卡死的 `:seg` 分词子进程）；
    - 屏幕提示 **`首次启动正在预优化微信读书… 仅执行一次（约 1–2 分钟），请稍候`**（完成 `interpret-only` 预校验，防止首次冷启动卡死）；
    - 完成后自动直接进入微信读书界面。
@@ -183,7 +184,7 @@ sync
 ### 2. 日常耗时预期与常见现象（遇到别慌）
 | 场景 | 正常耗时 / 现象 | 说明 |
 |---|---|---|
-| 从 Kindle 书架进入微信读书 | 约 **40–50 秒** | 单核 512 MB 冷启动 Android 7.1 + 微信读书 2.1.2 的正常耗时；开机中段会自动避开整点 `:32–:59` 防止无响应，最多多等十几秒 |
+| 从 Kindle 书架进入微信读书 | 约 **40–50 秒** | 单核 512 MB 冷启动 Android 7.1 + 微信读书 2.1.2/2.1.4 的正常耗时；开机中段会自动避开整点 `:32–:59` 防止无响应，最多多等十几秒 |
 | 从微信读书退回 Kindle 书架 | 约 **1 分钟** | 因为 `KINDLE_UI=stop` 模式启动时关闭了亚马逊原生框架以腾出 110 MB 内存，退回时需要重启 Kindle 框架；期间出现短暂白屏与「正在恢复 Kindle 书架」提示属正常，**不是死机** |
 | 点开一本大书或刚换新下载字体 | 黑屏 / 加载约 **5–10 秒** | 单核加载大体积中文字体渲染排版所致；看熟后触发热点编译会逐步提速 |
 | 下载云端字体时一直转圈 | 下载大字体包较慢 | 耐心等待下完即可，尽量不要连续狂点；另外系统也已自动把 Kindle 自带字体（黑体/宋体/楷体/Bookerly）只读映射到 Android 的 `KindleFonts/` 目录 |
@@ -201,7 +202,7 @@ sync
    - **CPU 架构**：必须支持 **32 位 ARM（`armeabi-v7a` 或 universal 通用包）**，纯 `arm64-v8a` 无法安装；
    - **系统版本**：最低版本需满足 **`minSdkVersion <= 25`（兼容 Android 7.1）**，要求 Android 8.0+ 的新版 App 需寻找墨水屏版或旧版本；
    - **无 Google 服务（GMS）**：强依赖 Google Play 服务的 App 无法运行；
-   - **空间与内存**：默认 1.5 GB ext4 镜像在装完微信读书 2.1.2 与编译缓存后约余 **400 MB**，且 KPW4 仅有 512 MB 物理内存，建议只装轻量阅读器，避免同时驻留多个重型 App。
+   - **空间与内存**：默认 1.5 GB ext4 镜像在装完微信读书 2.1.2/2.1.4 与编译缓存后约余 **400 MB**，且 KPW4 仅有 512 MB 物理内存，建议只装轻量阅读器，避免同时驻留多个重型 App。
 4. **卸载与降级（零命令行）**：
    - **屏幕上直接卸载**：在 `ZDroidHome` 书架桌面**长按任意第三方 App 图标**，弹出纯黑白确认框后点「确认卸载」即可静默卸载（自动保护系统核心组件，不可卸载系统应用）；
    - **任意用户 App 升降级**：直接把旧版或换签名 `.apk` 放入 `zdroid-apks/`，开机后 `ApkPkgReader` 会自动解析 APK 真实包名并精准替换目标用户应用（不会误删微信读书，也不会清空其他 App 的编译缓存）。
@@ -220,7 +221,7 @@ sync
 | **[xyc0677/veradroid-mini](https://github.com/xyc0677/veradroid-mini)**<br>（`veradroid-mini-legacy-0.1.0.tar.gz`） | • **15 个 KPW4 ARM 原生引擎二进制**（`assets/bin/`）：`veradroid-epd`、`veradroid-input`、`hwcomposer.kindle.so`、`libvdshim.so`、`vdkaf`、`vdkaf-sf`、`vdmemd`、`vdlmk`、`vdloopdio`、`vdminipanel`、`vdnocap`、`vdshutwatch`、`pivot_init`、`netd-hostnet`、`fbink`<br>• **KPW4 4.1.15 内核模块**（`assets/kmod/`）：`pw4-5151` / `pw4-5161001` / `pw4-5171003` / `pw4-5181` 的 `binder.ko` + `uinput.ko`，以及 `zram.ko`。感谢上游提供的 `vdloop.ko`，自 v1.1.5 起离线包放在 `kmod/extra/`（对得上固件才启用）。底座包里的 `veradroid-epd` 仍是上游原件；v1.2.0 的翻页修复在本仓库 `prebuilt/kpw4/veradroid-epd`，安装时覆盖 | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/bin/` 与 `assets/kmod/`，不进入 Git 源码树） |
 | **[xyc0677/veradroid](https://github.com/xyc0677/veradroid)**<br>（`VeraDroid-Offline-Legacy.zip` → `veradroid-legacy-0.9.5.tar.gz`） | • **Micro-AOSP 7.1.1 Cortex-A9 512MB rootfs 镜像**（`assets/rootfs/kpw4-rootfs.tar.gz`，124 MB，内置 `ro.vd.oec=2` 与 `VeraIME`；安装/启动时会自动移除原镜像自带桌面并换装本仓库自研 `ZDroidHome.apk`） | 打包在本仓库 **Release 附件** `zdroid-kpw4-assets-offline.tar.gz` 中（本地放在 `assets/rootfs/`，不进入 Git 源码树） |
 | **本仓库自研源码** | `apps/zdroid-home/`（纯 Java 自研桌面、控制面板与 APK 包名解析器 `runtime/ZDroidHome.apk`）、`config/zdroid.conf`、`runtime/**`、`entries/**`、`installer/install-kpw4.sh`、`tools/**`、`assets/MANIFEST.txt` | 直接托管在本 Git 仓库中 |
-| **用户自行准备（严禁入库）** | 微信读书墨水屏版 `2.1.2` APK（版权归腾讯公司所有）、Kindle 本机生成的 `zdroid-kpw4-sys.img`、个人 `user.conf` 与日志 | 仅留在用户本机与 Kindle 中 |
+| **用户自行准备（严禁入库）** | 微信读书墨水屏版 `2.1.2` / `2.1.4` APK（版权归腾讯公司所有）、Kindle 本机生成的 `zdroid-kpw4-sys.img`、个人 `user.conf` 与日志 | 仅留在用户本机与 Kindle 中 |
 
 > 如果你希望不依赖本仓库 Release 附件、完全自己从上面两个上游原始发布包重新提取底座，也可以使用内置脚本：
 > ```sh

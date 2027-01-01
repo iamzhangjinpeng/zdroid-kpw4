@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# ZDroid KPW4 — 微信读书 (1.9.7 / 2.1.2) 专属优化、瘦身、保活与自动安装
+# ZDroid KPW4 — 微信读书 (1.9.7 / 2.1.2 / 2.1.4) 专属优化、瘦身、保活与自动安装
 
 WEREAD_TMPFS_SPECS="files/xlog:8m files/tlog:2m files/bugly:2m files/beacon:2m files/mars:2m code_cache:2m"
 
@@ -68,7 +68,7 @@ weread_protect() {
     done
 }
 
-# 禁用微信读书 1.9.7 / 2.1.2 无用推送、热更、内存监控与 512MB 易 ANR 的 :seg 分词子进程
+# 禁用微信读书 1.9.7 / 2.1.2 / 2.1.4 无用推送、热更、内存监控与 512MB 易 ANR 的 :seg 分词子进程
 # 通过 stdin 传类名给容器内 service call package 86（避免嵌套引号展开失效），并核验成功条数
 weread_slim_components() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
@@ -201,7 +201,7 @@ weread_install_pending_apks() {
     done
 }
 
-# 避开每分钟 :32-:59 秒段，为微信读书 2.1.2 冷启动留足 38+ 秒窗口，彻底避开整点 TIME_TICK 10s ANR
+# 避开每分钟 :32-:59 秒段，为微信读书 2.1.2/2.1.4 冷启动留足 38+ 秒窗口，彻底避开整点 TIME_TICK 10s ANR
 weread_wait_tick_window() {
     _pkg=${WEREAD_PKG:-com.tencent.weread.eink}
     pidof "$_pkg" >/dev/null 2>&1 && return 0
@@ -307,7 +307,7 @@ weread_after_boot() {
         : > "$SYS/data/.zd-home-armed" 2>/dev/null || true
     fi
 
-    # 微信读书瘦身、首次离线预校验（消除 2.1.2 verify-at-runtime 首启 TIME_TICK ANR）与拉起
+    # 微信读书瘦身、首次离线预校验（消除 2.1.2/2.1.4 verify-at-runtime 首启 TIME_TICK ANR）与拉起
     if grep -q "^$_pkg " "$SYS/data/system/packages.list" 2>/dev/null; then
         weread_slim_components
         # 若 base.odex 仍未优化（verify-at-runtime / unknown / none，含上次被后台 dex2oat 写坏的情况），

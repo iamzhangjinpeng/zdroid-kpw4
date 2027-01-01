@@ -159,7 +159,7 @@ kpw4_mem_on() {
         fi
     fi
 
-    # Tier 2 Swap: 磁盘 vdswap.img (128 MB, prio 10，防 2.1.2/大图章节 OOM 兜底)
+    # Tier 2 Swap: 磁盘 vdswap.img (128 MB, prio 10，防 2.1.2/2.1.4 大图章节 OOM 兜底)
     _smb=${SWAPFILE_MB:-128}
     _sf="$SYS/vdswap.img"
     if [ "$_smb" -gt 0 ] 2>/dev/null && ! grep -q "^$_sf " /proc/swaps 2>/dev/null; then
@@ -453,7 +453,7 @@ kpw4_android_props() {
     _bp_set "$_f" debug.sf.nobootanimation 1
     _bp_set "$_f" persist.sys.strictmode.disable true
     _bp_set "$_f" dalvik.vm.heapstartsize 24m
-    # 微信读书 2.1.2 手写批注层 FullScreenHandWritingView 会申请 6.2MB 整屏非移动位图；
+    # 微信读书 2.1.2/2.1.4 手写批注层 FullScreenHandWritingView 会申请 6.2MB 整屏非移动位图；
     # 128m 上限在长时间阅读后易触发 OOM 闪退，提至 160m 留出堆余量（配合 KINDLE_UI=stop + 256MB zram）
     _bp_set "$_f" dalvik.vm.heapgrowthlimit 160m
     _bp_set "$_f" dalvik.vm.heapsize 192m
@@ -481,7 +481,7 @@ kpw4_android_props() {
     _bp_set "$_f" ro.config.max_starting_bg 2
     _bp_set "$_f" ro.sys.fw.bg_apps_limit 2
 
-    # KPW4 300ppi (1072x1448) HWUI 缓存：避免按 256MB 标准砍太小导致 2.1.2 翻页/弹窗反复重绘字体纹理
+    # KPW4 300ppi (1072x1448) HWUI 缓存：避免按 256MB 标准砍太小导致 2.1.2/2.1.4 翻页/弹窗反复重绘字体纹理
     _bp_set "$_f" debug.hwui.render_dirty_regions false
     _bp_set "$_f" ro.hwui.texture_cache_size 24
     _bp_set "$_f" ro.hwui.layer_cache_size 16

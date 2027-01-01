@@ -70,7 +70,7 @@ case "$MODE" in
         echo "[deploy] staged standalone offline bundle (including KPW4 assets/) to $_dst"
         echo "[deploy] installed bookshelf installer: $TARGET/documents/ZDroid-Install.sh"
         echo "Next steps:"
-        echo "  1. Put WeRead 1.9.7 or 2.1.2 APK in $TARGET/zdroid-apks/"
+        echo "  1. Put WeRead 1.9.7 / 2.1.2 / 2.1.4 APK in $TARGET/zdroid-apks/"
         echo "  2. Eject USB, then tap 'ZDroid Install' directly on Kindle bookshelf!" ;;
     --usb)
         [ -n "$TARGET" ] && [ -d "$TARGET/zdroid-kpw4" ] || { echo "Error: '$TARGET/zdroid-kpw4' not found (run --stage-usb + install first)"; exit 1; }
