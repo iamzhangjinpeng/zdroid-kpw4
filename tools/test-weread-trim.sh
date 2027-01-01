@@ -7,7 +7,7 @@
 #   sh tools/test-weread-trim.sh RUNNING_CRITICAL COMPLETE
 #       只测试指定级别
 #   TRIM_WAIT_S=15 sh tools/test-weread-trim.sh
-#       改等待秒数（默认 10 秒；第 5 秒也会采样一次）
+#       改最长等待秒数（默认 20 秒；第 5/10 秒也会采样一次）
 # 前提：Kindle 已进入 ZDroid，微信读书正在运行（不要在锁屏/冻结状态运行）。
 # 结果同时写入 /mnt/base-us/zdroid-kpw4/logs/weread-trim-test-<时间>.txt 和 dumpsys 原始输出。
 
@@ -18,8 +18,8 @@ if [ -f "$ZD/runtime/lib/core.sh" ]; then
 fi
 W=${W:-/dev/shm/zdroid-kpw4}
 PKG=${WEREAD_PKG:-com.tencent.weread.eink}
-TRIM_WAIT_S=${TRIM_WAIT_S:-10}
-case "$TRIM_WAIT_S" in ''|*[!0-9]*) TRIM_WAIT_S=10 ;; esac
+TRIM_WAIT_S=${TRIM_WAIT_S:-20}
+case "$TRIM_WAIT_S" in ''|*[!0-9]*) TRIM_WAIT_S=20 ;; esac
 [ "$TRIM_WAIT_S" -ge 5 ] || TRIM_WAIT_S=5
 
 case "${1:-}" in
@@ -114,7 +114,18 @@ for lvl in $LEVELS; do
     say "command: am send-trim-memory $PKG $lvl  rc=$_rc  elapsed=$((_t1 - _t0))s"
     say "output: ${_out:-<empty>}"
     say "after(5s): pid=${_pid5:-<gone>}  private+VmSwap=${_mid}MB  MemFree=${_free5}MB"
-    if [ "$TRIM_WAIT_S" -gt 5 ]; then
+    if [ "$TRIM_WAIT_S" -gt 10 ]; then
+        sleep 5
+        _pid10=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
+        if [ -n "$_pid10" ]; then
+            _mid10=$(_mem_mb "$_pid10")
+        else
+            _mid10="?"
+        fi
+        _free10=$(_memfree_mb)
+        say "after(10s): pid=${_pid10:-<gone>}  private+VmSwap=${_mid10}MB  MemFree=${_free10}MB"
+        sleep $((TRIM_WAIT_S - 10))
+    elif [ "$TRIM_WAIT_S" -gt 5 ]; then
         sleep $((TRIM_WAIT_S - 5))
     fi
     _pid2=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
