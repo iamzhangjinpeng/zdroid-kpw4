@@ -93,6 +93,7 @@ case "$MODE" in
                 && cp -f "$REPO/entries/$_e" "$TARGET/documents/$_e" 2>/dev/null || true
         done
         cp -f "$REPO/tools/diag-kpw4.sh" "$_dst/tools/diag-kpw4.sh"
+        cp -f "$REPO/tools/test-weread-trim.sh" "$_dst/tools/test-weread-trim.sh"
         if [ -f "$REPO/assets/bin/hwcomposer.kindle.so" ] && [ -d "$_dst/bin" ] \
             && ! cmp -s "$REPO/assets/bin/hwcomposer.kindle.so" "$_dst/bin/hwcomposer.kindle.so" 2>/dev/null; then
             [ -f "$_dst/bin/hwcomposer.kindle.so" ] && cp -f "$_dst/bin/hwcomposer.kindle.so" "$_bak/hwcomposer.kindle.so" 2>/dev/null || true
@@ -136,7 +137,7 @@ case "$MODE" in
         check_syntax
         echo "[deploy] syncing runtime/config/entries to $TARGET:/mnt/base-us/zdroid-kpw4 ..."
         ssh "$TARGET" 'set -e; [ -d /mnt/base-us/zdroid-kpw4 ]; mkdir -p /mnt/base-us/zdroid-kpw4/backup.prev /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/tools /mnt/base-us/zdroid-kpw4/entries; rm -rf /mnt/base-us/zdroid-kpw4/backup.prev/*; [ -d /mnt/base-us/zdroid-kpw4/runtime ] && cp -rf /mnt/base-us/zdroid-kpw4/runtime /mnt/base-us/zdroid-kpw4/backup.prev/; [ -d /mnt/base-us/zdroid-kpw4/config ] && cp -rf /mnt/base-us/zdroid-kpw4/config /mnt/base-us/zdroid-kpw4/backup.prev/'
-        tar --format=ustar -cf - -C "$REPO" runtime config/zdroid.conf entries tools/diag-kpw4.sh \
+        tar --format=ustar -cf - -C "$REPO" runtime config/zdroid.conf entries tools/diag-kpw4.sh tools/test-weread-trim.sh \
             | ssh "$TARGET" 'set -e; tar -xf - -C /mnt/base-us/zdroid-kpw4; chmod 755 /mnt/base-us/zdroid-kpw4/runtime/*.sh /mnt/base-us/zdroid-kpw4/entries/*.sh /mnt/base-us/zdroid-kpw4/tools/*.sh 2>/dev/null || true; for _e in ZDroid-WeRead.sh ZDroid-Diag.sh; do [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done; for _e in ZDroid-Stop.sh ZDroid-AOT.sh ZDroid-Install.sh; do [ -f "/mnt/us/documents/$_e" ] && [ -f "/mnt/base-us/zdroid-kpw4/entries/$_e" ] && cp -f "/mnt/base-us/zdroid-kpw4/entries/$_e" "/mnt/us/documents/$_e" 2>/dev/null || true; done'
         if [ -f "$REPO/assets/bin/hwcomposer.kindle.so" ]; then
             tar --format=ustar -cf - -C "$REPO/assets/bin" hwcomposer.kindle.so \
