@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -19,7 +18,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -52,9 +50,6 @@ import java.util.Set;
  */
 public class HomeActivity extends Activity {
     private static final String WEREAD_PKG = "com.tencent.weread.eink";
-    private static final String PREFS = "zdroid_home";
-    private static final String KEY_HINT_DISMISS_ELAPSED = "mem_hint_dismiss_elapsed";
-    private static final String KEY_HINT_DISMISS_BOOT_MS = "mem_hint_dismiss_boot_ms";
     private static final int COLS = 3;
 
     private static final Set<String> HIDDEN_PKGS = new HashSet<String>();
@@ -73,10 +68,6 @@ public class HomeActivity extends Activity {
     private TextView mStatusView;
     private TextView mCountView;
     private TextView mBtnKindle;
-    private LinearLayout mMemHintBar;
-    private TextView mMemHintText;
-    private TextView mBtnMemRestart;
-    private TextView mBtnMemDismiss;
     private GridLayout mGrid;
     private Dialog mUninstallDialog;
     private boolean mUninstalling = false;
@@ -85,12 +76,6 @@ public class HomeActivity extends Activity {
     private String mLastShelfSig = null;
     private Runnable mResetCountRunnable;
     private Runnable mResetKindleRunnable;
-    private boolean mHintActionInFlight = false;
-    private boolean mHintInitialCheckDone = false;
-    private boolean mLaunchedWeRead = false;
-    private long mLastHintCheckMs = 0L;
-    private int mHintRequestSeq = 0;
-    private int mHintCooldownSec = 1800;
     private float mDensity = 2.0f;
 
     @Override
@@ -126,14 +111,6 @@ public class HomeActivity extends Activity {
         HostBridge.writeForegroundPkg("com.zdroid.home");
         updateClock();
         refreshStatus();
-        boolean fromWeRead = mLaunchedWeRead;
-        mLaunchedWeRead = false;
-        long nowMs = SystemClock.elapsedRealtime();
-        if (fromWeRead || !mHintInitialCheckDone || nowMs - mLastHintCheckMs >= 60000L) {
-            mHintInitialCheckDone = true;
-            mLastHintCheckMs = nowMs;
-            checkMemoryHint();
-        }
         boolean reopen = mLaunching;
         mLaunching = false;
         if (reopen && mCountView != null && !mUninstalling) {
@@ -229,54 +206,6 @@ public class HomeActivity extends Activity {
 
         // Crisp 1dp divider
         root.addView(makeDivider(0xFF111111, dp(1)));
-
-        // --- Memory hint bar (only shown when returning home after high WeRead memory) ---
-        mMemHintBar = new LinearLayout(this);
-        mMemHintBar.setOrientation(LinearLayout.HORIZONTAL);
-        mMemHintBar.setGravity(Gravity.CENTER_VERTICAL);
-        mMemHintBar.setPadding(dp(16), dp(8), dp(10), dp(8));
-        mMemHintBar.setBackgroundColor(Color.WHITE);
-
-        mMemHintText = new TextView(this);
-        mMemHintText.setText("");
-        mMemHintText.setTextColor(0xFF111111);
-        mMemHintText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        mMemHintText.setTypeface(Typeface.DEFAULT_BOLD);
-        mMemHintText.setSingleLine(true);
-        mMemHintText.setEllipsize(TextUtils.TruncateAt.END);
-        mMemHintBar.addView(mMemHintText, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        mBtnMemRestart = makeBottomButton("重启微信读书", true);
-        mBtnMemRestart.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        mBtnMemRestart.setSingleLine(true);
-        mBtnMemRestart.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                closeWeReadFromHint();
-            }
-        });
-        LinearLayout.LayoutParams restartLp = new LinearLayout.LayoutParams(dp(98), dp(34));
-        restartLp.setMargins(dp(8), 0, dp(6), 0);
-        mMemHintBar.addView(mBtnMemRestart, restartLp);
-
-        mBtnMemDismiss = new TextView(this);
-        mBtnMemDismiss.setText("×");
-        mBtnMemDismiss.setTextColor(0xFF111111);
-        mBtnMemDismiss.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        mBtnMemDismiss.setTypeface(Typeface.DEFAULT_BOLD);
-        mBtnMemDismiss.setGravity(Gravity.CENTER);
-        mBtnMemDismiss.setSingleLine(true);
-        mBtnMemDismiss.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dismissMemoryHint();
-            }
-        });
-        mMemHintBar.addView(mBtnMemDismiss, new LinearLayout.LayoutParams(dp(34), dp(34)));
-
-        mMemHintBar.setVisibility(View.GONE);
-        root.addView(mMemHintBar);
 
         // --- Center 3-column Kindle bookshelf grid ---
         ScrollView scroll = new ScrollView(this);
@@ -465,12 +394,6 @@ public class HomeActivity extends Activity {
                 @Override
                 public void onClick(View v) {
                     if (mUninstalling || mLaunching) return;
-                    // 关闭微信读书期间只拦微信读书自己（避免启动与 force-stop 竞态），
-                    // 其他 App 照常打开；拦截时给可见反馈，不再静默锁死整个书架。
-                    if (mHintActionInFlight && isWeRead) {
-                        showCountMessage("正在关闭微信读书，请稍候再点", 2000L);
-                        return;
-                    }
                     mLaunching = true;
                     showOpening(v, appLabel);
                     // 先让墨水屏画出「正在打开」，再启动。立刻 startActivity 会把这一帧盖掉。
@@ -774,7 +697,6 @@ public class HomeActivity extends Activity {
             startActivity(i);
             overridePendingTransition(0, 0);
             HostBridge.writeForegroundPkg(pkg);
-            if (WEREAD_PKG.equals(pkg)) onWeReadLaunched();
             return true;
         } catch (Throwable ignored) {
             try {
@@ -786,150 +708,12 @@ public class HomeActivity extends Activity {
                     startActivity(fallback);
                     overridePendingTransition(0, 0);
                     HostBridge.writeForegroundPkg(pkg);
-                    if (WEREAD_PKG.equals(pkg)) onWeReadLaunched();
                     return true;
                 }
             } catch (Throwable ignored2) {
             }
         }
         return false;
-    }
-
-    private void onWeReadLaunched() {
-        mLaunchedWeRead = true;
-        clearMemoryHintDismiss();
-    }
-
-    private boolean isMemoryHintDismissed() {
-        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-        long deadline = sp.getLong(KEY_HINT_DISMISS_ELAPSED, 0L);
-        if (deadline <= 0L) return false;
-        long nowElapsed = SystemClock.elapsedRealtime();
-        if (nowElapsed >= deadline) return false;
-        long savedBootMs = sp.getLong(KEY_HINT_DISMISS_BOOT_MS, 0L);
-        long nowBootMs = System.currentTimeMillis() - nowElapsed;
-        if (savedBootMs <= 0L || Math.abs(nowBootMs - savedBootMs) > 300000L) return false;
-        return true;
-    }
-
-    private void checkMemoryHint() {
-        if (isMemoryHintDismissed()) {
-            if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
-            return;
-        }
-        final int seq = ++mHintRequestSeq;
-        HostBridge.checkMemoryHintAsync(new HostBridge.MemHintCallback() {
-            @Override
-            public void onHint(final HostBridge.MemHint hint) {
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (seq != mHintRequestSeq) return;
-                        applyMemoryHint(hint);
-                    }
-                });
-            }
-        });
-    }
-
-    private void applyMemoryHint(HostBridge.MemHint hint) {
-        if (mMemHintBar == null) return;
-        if (hint == null || !hint.valid) {
-            // 超时/失败时隐藏旧提示条，不让过期数值留在屏上；下次回桌面会重新检查
-            mMemHintBar.setVisibility(View.GONE);
-            return;
-        }
-        if (!hint.suggest) {
-            mMemHintBar.setVisibility(View.GONE);
-            return;
-        }
-        mHintCooldownSec = Math.max(0, hint.cooldownSec);
-        if (isMemoryHintDismissed()) {
-            mMemHintBar.setVisibility(View.GONE);
-            return;
-        }
-        StringBuilder sb = new StringBuilder("内存偏紧");
-        if (hint.pssMb > 0) sb.append(" · 微信读书 ").append(hint.pssMb).append("MB");
-        if (hint.memAvailMb > 0) sb.append(" / 可用 ").append(hint.memAvailMb).append("MB");
-        if (mBtnMemRestart != null && !mHintActionInFlight) {
-            mBtnMemRestart.setText("重启微信读书");
-            mBtnMemRestart.setEnabled(true);
-        }
-        mMemHintText.setText(sb.toString());
-        mMemHintBar.setVisibility(View.VISIBLE);
-    }
-
-    private void dismissMemoryHint() {
-        if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
-        SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
-        if (mHintCooldownSec > 0) {
-            long nowElapsed = SystemClock.elapsedRealtime();
-            long bootMs = System.currentTimeMillis() - nowElapsed;
-            ed.putLong(KEY_HINT_DISMISS_ELAPSED, nowElapsed + mHintCooldownSec * 1000L);
-            ed.putLong(KEY_HINT_DISMISS_BOOT_MS, bootMs);
-        } else {
-            ed.remove(KEY_HINT_DISMISS_ELAPSED);
-            ed.remove(KEY_HINT_DISMISS_BOOT_MS);
-        }
-        ed.apply();
-    }
-
-    private void clearMemoryHintDismiss() {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .remove(KEY_HINT_DISMISS_ELAPSED)
-                .remove(KEY_HINT_DISMISS_BOOT_MS)
-                .apply();
-        if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
-    }
-
-    private void closeWeReadFromHint() {
-        if (mHintActionInFlight) return;
-        mHintActionInFlight = true;
-        if (mBtnMemRestart != null) {
-            mBtnMemRestart.setEnabled(false);
-            mBtnMemRestart.setText("正在关闭…");
-        }
-        HostBridge.closeWeReadAsync(new HostBridge.CloseWeReadCallback() {
-            @Override
-            public void onResult(final boolean ok) {
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        mHintActionInFlight = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        if (ok) {
-                            if (mMemHintBar != null) mMemHintBar.setVisibility(View.GONE);
-                            showCountMessage("已关闭微信读书，下次打开将冷启动", 4000L);
-                        } else {
-                            if (mBtnMemRestart != null) {
-                                mBtnMemRestart.setEnabled(true);
-                                mBtnMemRestart.setText("重启微信读书");
-                            }
-                            if (mMemHintText != null) mMemHintText.setText("关闭失败，请重试");
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    private void showCountMessage(String msg, long durationMs) {
-        if (mCountView == null) return;
-        if (mResetCountRunnable != null) mHandler.removeCallbacks(mResetCountRunnable);
-        mCountView.setText(msg);
-        mCountView.invalidate();
-        mResetCountRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (isFinishing() || isDestroyed()) return;
-                if (!mUninstalling && mCountView != null) {
-                    mCountView.setText(mDefaultCountText);
-                    mCountView.invalidate();
-                }
-            }
-        };
-        mHandler.postDelayed(mResetCountRunnable, durationMs);
     }
 
     private void updateClock() {

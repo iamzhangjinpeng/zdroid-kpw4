@@ -113,7 +113,6 @@ frontlight_step() { # + | -
     [ "$_n" -lt 0 ] && _n=0
     [ "$_n" -gt "$_max" ] && _n=$_max
     lipc-set-prop -i "$_p" flIntensity "$_n" 2>/dev/null || true
-    send_cmd status
     hint light "LIGHT|亮度 $_n"
 }
 
@@ -124,13 +123,11 @@ frontlight_toggle() {
     if [ "$_cur" -gt 0 ]; then
         echo "$_cur" > "$W/fl.saved"
         lipc-set-prop -i "$_p" flIntensity 0 2>/dev/null || true
-        send_cmd status
         hint light "LIGHT|前光 关"
     else
         _n=$(cat "$W/fl.saved" 2>/dev/null)
         case "$_n" in ''|*[!0-9]*|0) _max=$(lipc-get-prop "$_p" flMaxIntensity 2>/dev/null); _n=$(( ${_max:-24} / 2 )) ;; esac
         lipc-set-prop -i "$_p" flIntensity "$_n" 2>/dev/null || true
-        send_cmd status
         hint light "LIGHT|前光 开"
     fi
 }
