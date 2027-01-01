@@ -8,8 +8,10 @@
 #       只测试指定级别
 #   TRIM_WAIT_S=15 sh tools/test-weread-trim.sh
 #       改最长等待秒数（默认 20 秒；第 5/10 秒也会采样一次）
+#   TRIM_NO_FILES=1 sh tools/test-weread-trim.sh
+#       不写 kindle 日志文件，只输出到终端（可配合 ssh 'sh -s' 流式运行）
 # 前提：Kindle 已进入 ZDroid，微信读书正在运行（不要在锁屏/冻结状态运行）。
-# 结果同时写入 /mnt/base-us/zdroid-kpw4/logs/weread-trim-test-<时间>.txt 和 dumpsys 原始输出。
+# 默认结果同时写入 /mnt/base-us/zdroid-kpw4/logs/weread-trim-test-<时间>.txt 和 dumpsys 原始输出。
 
 ZD=${ZD:-/mnt/base-us/zdroid-kpw4}
 if [ -f "$ZD/runtime/lib/core.sh" ]; then
@@ -21,10 +23,11 @@ PKG=${WEREAD_PKG:-com.tencent.weread.eink}
 TRIM_WAIT_S=${TRIM_WAIT_S:-20}
 case "$TRIM_WAIT_S" in ''|*[!0-9]*) TRIM_WAIT_S=20 ;; esac
 [ "$TRIM_WAIT_S" -ge 5 ] || TRIM_WAIT_S=5
+TRIM_NO_FILES=${TRIM_NO_FILES:-0}
 
 case "${1:-}" in
     -h|--help)
-        sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
 esac
 LEVELS=${*:-RUNNING_LOW RUNNING_CRITICAL COMPLETE}
@@ -44,9 +47,13 @@ if [ -z "$PID" ]; then
     exit 1
 fi
 
-mkdir -p "$ZD/logs" 2>/dev/null || true
-STAMP=$(date '+%Y%m%d-%H%M%S')
-OUT="$ZD/logs/weread-trim-test-$STAMP.txt"
+if [ "$TRIM_NO_FILES" = 1 ]; then
+    OUT=/dev/null
+else
+    mkdir -p "$ZD/logs" 2>/dev/null || true
+    STAMP=$(date '+%Y%m%d-%H%M%S')
+    OUT="$ZD/logs/weread-trim-test-$STAMP.txt"
+fi
 say() {
     printf '%s\n' "$*"
     printf '%s\n' "$*" >> "$OUT" 2>/dev/null || true
@@ -70,6 +77,12 @@ _memfree_mb() {
 
 _dump_meminfo() { # tag
     _tag=$1
+    if [ "$TRIM_NO_FILES" = 1 ]; then
+        _raw=$(adb_sh_t 15 "dumpsys meminfo $PKG" 2>&1 || true)
+        _sum=$(printf '%s\n' "$_raw" | grep -E 'Native Heap|Dalvik Heap|TOTAL PSS|TOTAL RSS|Graphics|Unknown' 2>/dev/null | tr -s ' ' | tr '\n' ';')
+        say "  meminfo[$_tag]: ${_sum:-（未匹配到摘要）}"
+        return 0
+    fi
     _f="$ZD/logs/weread-meminfo-${STAMP}-${_tag}.txt"
     adb_sh_t 15 "dumpsys meminfo $PKG" > "$_f" 2>&1 || true
     _sum=$(grep -E 'Native Heap|Dalvik Heap|TOTAL PSS|TOTAL RSS|Graphics|Unknown' "$_f" 2>/dev/null | tr -s ' ' | tr '\n' ';')
@@ -144,5 +157,9 @@ for lvl in $LEVELS; do
     say
 done
 
-say "结果文件: $OUT"
+if [ "$TRIM_NO_FILES" = 1 ]; then
+    say "未写入 Kindle 文件（TRIM_NO_FILES=1），以上结果仅在终端输出。"
+else
+    say "结果文件: $OUT"
+fi
 say "提示: 测试完请告知各等级 before/after，再决定是否改用 RUNNING_CRITICAL/COMPLETE 或放弃 trim。"
