@@ -6,6 +6,8 @@
 #       依次测试 RUNNING_LOW -> RUNNING_CRITICAL -> COMPLETE
 #   sh tools/test-weread-trim.sh RUNNING_CRITICAL COMPLETE
 #       只测试指定级别
+#   TRIM_WAIT_S=15 sh tools/test-weread-trim.sh
+#       改等待秒数（默认 10 秒；第 5 秒也会采样一次）
 # 前提：Kindle 已进入 ZDroid，微信读书正在运行（不要在锁屏/冻结状态运行）。
 # 结果同时写入 /mnt/base-us/zdroid-kpw4/logs/weread-trim-test-<时间>.txt 和 dumpsys 原始输出。
 
@@ -16,10 +18,13 @@ if [ -f "$ZD/runtime/lib/core.sh" ]; then
 fi
 W=${W:-/dev/shm/zdroid-kpw4}
 PKG=${WEREAD_PKG:-com.tencent.weread.eink}
+TRIM_WAIT_S=${TRIM_WAIT_S:-10}
+case "$TRIM_WAIT_S" in ''|*[!0-9]*) TRIM_WAIT_S=10 ;; esac
+[ "$TRIM_WAIT_S" -ge 5 ] || TRIM_WAIT_S=5
 
 case "${1:-}" in
     -h|--help)
-        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
 esac
 LEVELS=${*:-RUNNING_LOW RUNNING_CRITICAL COMPLETE}
@@ -98,6 +103,20 @@ for lvl in $LEVELS; do
     _rc=$?
     _t1=$(date +%s)
     sleep 5
+    _pid5=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
+    if [ -n "$_pid5" ]; then
+        _mid=$(_mem_mb "$_pid5")
+    else
+        _mid="?"
+    fi
+    _free5=$(_memfree_mb)
+    _out=$(printf '%s' "$_out" | tr '\r\n' '  ')
+    say "command: am send-trim-memory $PKG $lvl  rc=$_rc  elapsed=$((_t1 - _t0))s"
+    say "output: ${_out:-<empty>}"
+    say "after(5s): pid=${_pid5:-<gone>}  private+VmSwap=${_mid}MB  MemFree=${_free5}MB"
+    if [ "$TRIM_WAIT_S" -gt 5 ]; then
+        sleep $((TRIM_WAIT_S - 5))
+    fi
     _pid2=$(pidof "$PKG" 2>/dev/null | awk '{print $1}')
     if [ -n "$_pid2" ]; then
         _after=$(_mem_mb "$_pid2")
@@ -105,12 +124,9 @@ for lvl in $LEVELS; do
         _after="?"
     fi
     _free1=$(_memfree_mb)
-    _out=$(printf '%s' "$_out" | tr '\r\n' '  ')
-    say "command: am send-trim-memory $PKG $lvl  rc=$_rc  elapsed=$((_t1 - _t0))s"
-    say "output: ${_out:-<empty>}"
-    say "after(5s): pid=${_pid2:-<gone>}  private+VmSwap=${_after}MB  MemFree=${_free1}MB"
+    say "after(${TRIM_WAIT_S}s): pid=${_pid2:-<gone>}  private+VmSwap=${_after}MB  MemFree=${_free1}MB"
     case "$_before:$_after" in *[!0-9:]*|'') ;; *)
-        say "delta: $((_after - _before))MB" ;;
+        say "delta(${TRIM_WAIT_S}s): $((_after - _before))MB" ;;
     esac
     [ "$_pid2" = "$_pid" ] || say "注意: pid 发生变化（可能被系统回收/重启）"
     _dump_meminfo "$lvl"
