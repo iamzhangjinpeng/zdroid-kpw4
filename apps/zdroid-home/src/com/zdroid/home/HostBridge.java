@@ -33,8 +33,6 @@ public final class HostBridge {
     public static final String FG_FILE = KFB_DIR + "/fg";
     public static final String CLEAN_RESULT_FILE = CTL_DIR + "/mini-clean.result";
     public static final String UNINSTALL_RESULT_FILE = CTL_DIR + "/uninstall.result";
-    public static final String MEM_HINT_FILE = CTL_DIR + "/mem_hint";
-    public static final String WEREAD_CLOSE_RESULT_FILE = CTL_DIR + "/weread_close.result";
     public static final String ACT_PANEL_FILE = HOME_DIR + "/act.panel";
 
     private static final AtomicLong REQ_SEQ = new AtomicLong((System.nanoTime() & 0x7FFFFFFFL) + 1L);
@@ -85,24 +83,6 @@ public final class HostBridge {
 
     public interface SendCallback {
         void onSent(boolean ok);
-    }
-
-    public static final class MemHint {
-        public boolean valid = false;
-        public boolean suggest = false;
-        public int pssMb = 0;
-        public int memAvailMb = 0;
-        public int pssThresholdMb = 180;
-        public int memThresholdMb = 80;
-        public int cooldownSec = 1800;
-    }
-
-    public interface MemHintCallback {
-        void onHint(MemHint hint);
-    }
-
-    public interface CloseWeReadCallback {
-        void onResult(boolean ok);
     }
 
     private HostBridge() {}
@@ -191,23 +171,19 @@ public final class HostBridge {
         IO.execute(new Runnable() {
             @Override
             public void run() {
-                final String before = readFileText(STATUS_FILE);
                 writeFifo("status");
-                final long startNs = System.nanoTime();
-                SCHED.schedule(new Runnable() {
-                    @Override
-                    public void run() {
-                        long elapsedMs = (System.nanoTime() - startNs) / 1000000L;
-                        String current = readFileText(STATUS_FILE);
-                        boolean updated = current != null && !current.equals(before);
-                        if (!updated && elapsedMs < 1600L) {
-                            SCHED.schedule(this, 80L, TimeUnit.MILLISECONDS);
-                            return;
+                if (delayMs <= 0L) {
+                    final Status st = readStatusSync();
+                    if (cb != null) cb.onStatus(st);
+                } else {
+                    SCHED.schedule(new Runnable() {
+                        @Override
+                        public void run() {
+                            final Status st = readStatusSync();
+                            if (cb != null) cb.onStatus(st);
                         }
-                        final Status st = readStatusSync();
-                        if (cb != null) cb.onStatus(st);
-                    }
-                }, Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
+                    }, delayMs, TimeUnit.MILLISECONDS);
+                }
             }
         });
     }
@@ -220,77 +196,6 @@ public final class HostBridge {
                 if (cb != null) {
                     cb.onStatus(st);
                 }
-            }
-        });
-    }
-
-    public static void checkMemoryHintAsync(final MemHintCallback cb) {
-        final String tok = "m" + REQ_SEQ.incrementAndGet();
-        IO.execute(new Runnable() {
-            @Override
-            public void run() {
-                if (!writeFifo("home_check " + tok)) {
-                    if (cb != null) cb.onHint(null);
-                    return;
-                }
-                final long startNs = System.nanoTime();
-                SCHED.schedule(new Runnable() {
-                    @Override
-                    public void run() {
-                        Map<String, String> m = readKeyValues(MEM_HINT_FILE);
-                        if (tok.equals(m.get("seq"))) {
-                            MemHint h = new MemHint();
-                            h.valid = true;
-                            h.suggest = "1".equals(m.get("suggest"));
-                            h.pssMb = parseInt(m.get("pss"), 0);
-                            h.memAvailMb = parseInt(m.get("memavail"), 0);
-                            h.pssThresholdMb = parseInt(m.get("pss_thr"), 180);
-                            h.memThresholdMb = parseInt(m.get("mem_thr"), 80);
-                            h.cooldownSec = Math.max(0, parseInt(m.get("cooldown_s"), 1800));
-                            if (cb != null) cb.onHint(h);
-                            return;
-                        }
-                        if ((System.nanoTime() - startNs) / 1000000L < 4000L) {
-                            SCHED.schedule(this, 80L, TimeUnit.MILLISECONDS);
-                            return;
-                        }
-                        if (cb != null) cb.onHint(null);
-                    }
-                }, 60L, TimeUnit.MILLISECONDS);
-            }
-        });
-    }
-
-    public static void closeWeReadAsync(final CloseWeReadCallback cb) {
-        final String tok = "w" + REQ_SEQ.incrementAndGet();
-        IO.execute(new Runnable() {
-            @Override
-            public void run() {
-                if (!writeFifo("weread_close " + tok)) {
-                    if (cb != null) cb.onResult(false);
-                    return;
-                }
-                final long startNs = System.nanoTime();
-                SCHED.schedule(new Runnable() {
-                    @Override
-                    public void run() {
-                        String line = readFirstLine(WEREAD_CLOSE_RESULT_FILE);
-                        if (("OK|" + tok).equals(line)) {
-                            if (cb != null) cb.onResult(true);
-                            return;
-                        }
-                        if (("ERR|" + tok).equals(line)) {
-                            if (cb != null) cb.onResult(false);
-                            return;
-                        }
-                        // 宿主最坏耗时：adb_sh_t 15s + 退出等待 15×1s fallback = 30s，这里留 5s 余量
-                        if ((System.nanoTime() - startNs) / 1000000L < 35000L) {
-                            SCHED.schedule(this, 150L, TimeUnit.MILLISECONDS);
-                            return;
-                        }
-                        if (cb != null) cb.onResult(false);
-                    }
-                }, 120L, TimeUnit.MILLISECONDS);
             }
         });
     }
@@ -444,27 +349,6 @@ public final class HostBridge {
             }
         }
         return map;
-    }
-
-    private static String readFileText(String path) {
-        File f = new File(path);
-        if (!f.canRead()) return null;
-        BufferedReader br = null;
-        try {
-            br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
-            return sb.toString();
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (br != null) {
-                try { br.close(); } catch (Throwable ignored) {}
-            }
-        }
     }
 
     private static String readFirstLine(String path) {
